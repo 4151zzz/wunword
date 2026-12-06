@@ -464,12 +464,16 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
         }
     }
     ui.add_space(4.0);
-    // The four views as one even row of choices (owner, 2026-11-22).
-    let w = crate::table_pane::col_w(ui, 4);
+    // The five views as one even row of choices.
+    let w = crate::table_pane::col_w(ui, 5);
     crate::table_pane::grid(ui, |ui| {
-        for (k, icon, l) in
-            [("headings", "chartTitle", "Headings"), ("pages", "onePage", "Pages"), ("objects", "shapes", "Objects"), ("results", "find", "Results")]
-        {
+        for (k, icon, l) in [
+            ("headings", "chartTitle", "Headings"),
+            ("thesis", "toc", "เล่มวิจัย"),
+            ("pages", "onePage", "Pages"),
+            ("objects", "shapes", "Objects"),
+            ("results", "find", "Results"),
+        ] {
             if crate::widgets::pane_tab(ui, icon, tl!(l), app.ui.nav_tab == k, w).clicked() {
                 app.ui.nav_tab = k.into();
             }
@@ -480,6 +484,7 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
         pages_columns_toggle(app, ui);
     }
     egui::ScrollArea::vertical().show(ui, |ui| match app.ui.nav_tab.as_str() {
+        "thesis" => thesis_nav(app, ui),
         "pages" => page_thumbnails(app, ui),
         "objects" => navigation_objects(app, ui),
         "results" => {
@@ -558,6 +563,76 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
             }
         }
     });
+}
+
+/// Phase 8: Thesis 5-chapter navigation & section completeness checklist.
+fn thesis_nav(app: &mut WordApp, ui: &mut Ui) {
+    ui.label(egui::RichText::new("โครงสร้างเล่มวิจัย 5 บท").font(semibold(13.5)));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("สร้างโครง 5 บท").clicked() {
+            let _ = app.run("thesis.newTemplate", json!({}));
+        }
+        if ui.button("อัปเดตสารบัญ").clicked() {
+            let _ = app.run("thesis.updateAll", json!({}));
+        }
+    });
+    ui.separator();
+
+    let paths = app.session.doc.para_paths(StoryRef::Body);
+    let find_section = |needles: &[&str]| -> Option<wordcraft_doc::Path> {
+        for path in &paths {
+            let Some(p) = app.session.doc.para(StoryRef::Body, path) else { continue };
+            let txt = p.plain_text();
+            let trimmed = txt.trim();
+            if needles.iter().any(|n| trimmed.starts_with(n) || trimmed.eq_ignore_ascii_case(n)) {
+                return Some(path.clone());
+            }
+        }
+        None
+    };
+
+    let targets: [(&str, &[&str]); 11] = [
+        ("หน้าอนุมัติ / ปก", &["หน้าอนุมัติ"]),
+        ("บทคัดย่อ (ไทย)", &["บทคัดย่อ"]),
+        ("Abstract (EN)", &["Abstract"]),
+        ("กิตติกรรมประกาศ", &["กิตติกรรมประกาศ"]),
+        ("สารบัญ", &["สารบัญ"]),
+        ("บทที่ 1 บทนำ", &["บทที่ 1"]),
+        ("บทที่ 2 เอกสารที่เกี่ยวข้อง", &["บทที่ 2"]),
+        ("บทที่ 3 วิธีดำเนินการวิจัย", &["บทที่ 3"]),
+        ("บทที่ 4 ผลการวิจัย", &["บทที่ 4"]),
+        ("บทที่ 5 สรุปและข้อเสนอแนะ", &["บทที่ 5"]),
+        ("บรรณานุกรม", &["บรรณานุกรม", "เอกสารอ้างอิง"]),
+    ];
+
+    let mut done_count = 0usize;
+    let mut jump_to: Option<wordcraft_doc::Path> = None;
+    for (label, needles) in targets {
+        let found = find_section(needles);
+        let mark = if found.is_some() {
+            done_count += 1;
+            "✓"
+        } else {
+            "○"
+        };
+        let text = format!("{mark} {label}");
+        let btn = ui.add(egui::Button::new(egui::RichText::new(text).size(12.5)).frame(false));
+        if btn.clicked()
+            && let Some(path) = found
+        {
+            jump_to = Some(path);
+        }
+    }
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new(format!("ครบ {done_count} / {} ส่วน", targets.len())).small().weak());
+
+    if let Some(path) = jump_to {
+        let _ = app.run("caret.set", json!({"pos": Pos { story: StoryRef::Body, path, off: 0 }}));
+        app.canvas.nav_to_caret = true;
+        app.canvas.scroll_to_caret = false;
+        app.canvas.want_focus = true;
+    }
 }
 
 /// Navigate to body tables, pictures, drawings and bookmarks using their document positions.

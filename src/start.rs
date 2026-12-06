@@ -139,10 +139,45 @@ pub struct StartCenter {
     pins_path: Option<PathBuf>,
     /// The mouse pointer's arrow (`settings.json`'s `pointer`): the system's or a KrubOffice picture.
     pointer: crate::pointer::Pointer,
-    /// The Settings or About window, when open.
+    /// The Settings, About, or Thesis Wizard window, when open.
     window: Option<Window>,
+    /// State for the 5-chapter thesis creation wizard.
+    wizard: ThesisWizardState,
     #[cfg(target_os = "macos")]
     events: Option<fmv_macos_events::Inbox>,
+}
+
+#[derive(Clone, Debug)]
+struct ThesisWizardState {
+    profile_id: String,
+    title_th: String,
+    title_en: String,
+    author_th: String,
+    student_id: String,
+    advisor_th: String,
+    program_th: String,
+    faculty_th: String,
+    university_th: String,
+    academic_year_th: String,
+    markdown_path: Option<PathBuf>,
+}
+
+impl Default for ThesisWizardState {
+    fn default() -> Self {
+        Self {
+            profile_id: "standard-th".to_string(),
+            title_th: String::new(),
+            title_en: String::new(),
+            author_th: String::new(),
+            student_id: String::new(),
+            advisor_th: String::new(),
+            program_th: String::new(),
+            faculty_th: String::new(),
+            university_th: String::new(),
+            academic_year_th: "2569".to_string(),
+            markdown_path: None,
+        }
+    }
 }
 
 impl StartCenter {
@@ -164,6 +199,7 @@ impl StartCenter {
             pins_path: None,
             pointer: crate::pointer::Pointer::System,
             window: None,
+            wizard: ThesisWizardState::default(),
             #[cfg(target_os = "macos")]
             events: None,
         }
@@ -347,6 +383,7 @@ pub enum Filter {
 pub enum Window {
     Settings,
     About,
+    ThesisWizard,
 }
 
 /// The new-file button's word for each program's kind.
@@ -617,9 +654,9 @@ impl StartCenter {
                 logo(&ui.painter_at(r), r);
                 if !compact {
                     ui.add_space(2.0);
-                    ui.label(RichText::new("Krub").font(bold(19.0)).color(p.text));
+                    ui.label(RichText::new("Thesis").font(bold(19.0)).color(p.text));
                     ui.add_space(-ui.spacing().item_spacing.x);
-                    ui.label(RichText::new("Office").font(bold(19.0)).color(p.accent));
+                    ui.label(RichText::new("Layout").font(bold(19.0)).color(p.accent));
                 }
                 ui.add_space(if compact { 6.0 } else { 14.0 });
                 for app in App::ALL {
@@ -627,6 +664,9 @@ impl StartCenter {
                     if new_pill(ui, app, texture, compact).clicked() {
                         self.launch_app(app);
                     }
+                }
+                if ui.add(banner_button("สร้างเล่มวิจัย 5 บท", true, p)).clicked() {
+                    self.window = Some(Window::ThesisWizard);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if icon_button(ui, p, "เกี่ยวกับ KrubOffice", paint_info).clicked() {
@@ -822,11 +862,12 @@ impl StartCenter {
         let modal = egui::Modal::new(egui::Id::new(("kruboffice-window", which as u8)))
             .frame(egui::Frame::popup(&ctx.global_style()).fill(p.card).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::same(22)));
         let shown = modal.show(ctx, |ui| {
-            ui.set_width(380.0);
+            ui.set_width(if which == Window::ThesisWizard { 500.0 } else { 380.0 });
             ui.spacing_mut().item_spacing.y = 6.0;
             let close = match which {
                 Window::Settings => self.settings_body(ui, p),
                 Window::About => about_body(ui, p),
+                Window::ThesisWizard => self.thesis_wizard_body(ui, p),
             };
             ui.add_space(10.0);
             close || ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.add(banner_button("ปิด", true, p)).clicked()).inner
@@ -923,7 +964,7 @@ fn pointer_name(ptr: crate::pointer::Pointer) -> &'static str {
     }
 }
 
-/// About KrubOffice. Returns true to close.
+/// About ThesisLayout. Returns true to close.
 fn about_body(ui: &mut egui::Ui, p: &Palette) -> bool {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
@@ -932,10 +973,10 @@ fn about_body(ui: &mut egui::Ui, p: &Palette) -> bool {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.label(RichText::new("Krub").font(bold(22.0)).color(p.text));
-                ui.label(RichText::new("Office").font(bold(22.0)).color(p.accent));
+                ui.label(RichText::new("Thesis").font(bold(22.0)).color(p.text));
+                ui.label(RichText::new("Layout").font(bold(22.0)).color(p.accent));
             });
-            ui.label(RichText::new(format!("รุ่น {} (รุ่นทดลอง) · ใช้ฟรีครับ", env!("CARGO_PKG_VERSION"))).size(13.0).color(p.sub));
+            ui.label(RichText::new(format!("รุ่น {} · จัดหน้าเล่มวิจัย 5 บท (ฐาน KhianKrub)", env!("CARGO_PKG_VERSION"))).size(13.0).color(p.sub));
         });
     });
     ui.add_space(8.0);
@@ -944,13 +985,150 @@ fn about_body(ui: &mut egui::Ui, p: &Palette) -> bool {
     ui.label(RichText::new("โอเพนซอร์ส ใช้สัญญาอนุญาต MIT หรือ Apache-2.0").size(13.0).color(p.sub));
     ui.add_space(6.0);
     for (text, url) in [
-        ("kruboffice.app", "https://kruboffice.app/"),
-        ("เพจ Facebook ของ KrubOffice", "https://www.facebook.com/kruboffice/"),
-        ("ซอร์สโค้ดบน GitHub", "https://github.com/chanonss/kruboffice-desktop"),
+        ("Repository: wunword", "https://github.com/4151zzz/wunword"),
+        ("ฐาน KhianKrub / KrubOffice", "https://kruboffice.app/"),
     ] {
         ui.hyperlink_to(RichText::new(text).size(13.0), url);
     }
     false
+}
+
+impl StartCenter {
+    /// Phase 8: 5-Chapter Thesis Wizard dialog body. Returns true to close.
+    fn thesis_wizard_body(&mut self, ui: &mut egui::Ui, p: &Palette) -> bool {
+        ui.label(RichText::new("ตัวช่วยสร้างเล่มวิจัย / โครงงาน 5 บท").font(bold(17.0)).color(p.text));
+        ui.label(
+            RichText::new("เลือกโปรไฟล์และกรอกข้อมูลหน้าปก ระบบจะสร้างโครงเล่ม 5 บท เลขหน้า ก ข ค / 1 2 3 และสารบัญให้อัตโนมัติ")
+                .size(12.5)
+                .color(p.sub),
+        );
+        ui.add_space(4.0);
+
+        let profiles = [
+            ("standard-th", "มาตรฐานทั่วไป (TH Sarabun New 16 pt, ก ข ค)"),
+            ("roman-front", "มาตรฐานสากล (เลขหน้าส่วนต้น i, ii, iii)"),
+            ("compact-1in", "ขอบ 1 นิ้วรอบด้าน (ระยะบรรทัด 1.0)"),
+        ];
+        let current_label = profiles.iter().find(|(id, _)| *id == self.wizard.profile_id).map(|(_, l)| *l).unwrap_or(profiles[0].1);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("โปรไฟล์:").size(13.0).color(p.text));
+            egui::ComboBox::from_id_salt("thesis-wizard-profile").width(340.0).selected_text(current_label).show_ui(ui, |ui| {
+                for (id, label) in profiles {
+                    ui.selectable_value(&mut self.wizard.profile_id, id.to_string(), label);
+                }
+            });
+        });
+
+        egui::Grid::new("thesis-wizard-fields").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+            let mut row = |label: &str, buf: &mut String, hint: &str| {
+                ui.label(RichText::new(label).size(13.0).color(p.text));
+                ui.add(egui::TextEdit::singleline(buf).hint_text(hint).desired_width(330.0));
+                ui.end_row();
+            };
+            row("ชื่อเรื่อง (ไทย):", &mut self.wizard.title_th, "เช่น ระบบจัดหน้าเล่มวิจัยอัตโนมัติ");
+            row("ชื่อเรื่อง (EN):", &mut self.wizard.title_en, "Automated Thesis Layout System");
+            row("ชื่อผู้วิจัย:", &mut self.wizard.author_th, "เช่น นายสมชาย ใจดี");
+            row("รหัสนักศึกษา:", &mut self.wizard.student_id, "เช่น 65010001");
+            row("อาจารย์ที่ปรึกษา:", &mut self.wizard.advisor_th, "เช่น รศ.ดร.วิชัย เก่งมาก");
+            row("สาขาวิชา:", &mut self.wizard.program_th, "เช่น วิทยาการคอมพิวเตอร์");
+            row("คณะ:", &mut self.wizard.faculty_th, "เช่น คณะวิทยาศาสตร์");
+            row("สถาบัน:", &mut self.wizard.university_th, "เช่น มหาวิทยาลัย...");
+            row("ปีการศึกษา:", &mut self.wizard.academic_year_th, "2569");
+        });
+
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("ต้นฉบับ Markdown:").size(13.0).color(p.text));
+            if ui.add(banner_button("เลือกไฟล์ .md (ถ้ามี)…", false, p)).clicked()
+                && let Some(path) = rfd::FileDialog::new().add_filter("Markdown", &["md", "markdown"]).pick_file()
+            {
+                self.wizard.markdown_path = Some(path);
+            }
+            if let Some(md) = &self.wizard.markdown_path {
+                let name = md.file_name().and_then(|n| n.to_str()).unwrap_or("file.md");
+                ui.label(RichText::new(name).size(12.5).color(p.accent));
+                if ui.small_button("ล้าง").clicked() {
+                    self.wizard.markdown_path = None;
+                }
+            }
+        });
+
+        ui.add_space(8.0);
+        let mut close = false;
+        ui.horizontal(|ui| {
+            if ui.add(banner_button("สร้างเล่ม (.docx)…", true, p)).clicked()
+                && let Some(out) = rfd::FileDialog::new().add_filter("Word Document", &["docx"]).set_file_name("thesis.docx").save_file()
+            {
+                self.run_thesis_wizard(&out);
+                close = true;
+            }
+            if ui.add(banner_button("ส่งออก PDF (.pdf)…", false, p)).clicked()
+                && let Some(out) = rfd::FileDialog::new().add_filter("PDF Document", &["pdf"]).set_file_name("thesis.pdf").save_file()
+            {
+                self.run_thesis_wizard(&out);
+                close = true;
+            }
+        });
+        close
+    }
+
+    fn run_thesis_wizard(&mut self, output: &std::path::Path) {
+        let mut meta = serde_json::Map::new();
+        let put = |m: &mut serde_json::Map<String, serde_json::Value>, k: &str, v: &str| {
+            if !v.trim().is_empty() {
+                m.insert(k.to_string(), serde_json::Value::String(v.trim().to_string()));
+            }
+        };
+        put(&mut meta, "titleTh", &self.wizard.title_th);
+        put(&mut meta, "titleEn", &self.wizard.title_en);
+        put(&mut meta, "authorTh", &self.wizard.author_th);
+        put(&mut meta, "studentId", &self.wizard.student_id);
+        put(&mut meta, "advisorTh", &self.wizard.advisor_th);
+        put(&mut meta, "programTh", &self.wizard.program_th);
+        put(&mut meta, "facultyTh", &self.wizard.faculty_th);
+        put(&mut meta, "universityTh", &self.wizard.university_th);
+        put(&mut meta, "academicYearTh", &self.wizard.academic_year_th);
+
+        let meta_path = std::env::temp_dir().join("thesis-wizard-meta.json");
+        if let Err(e) = std::fs::write(&meta_path, serde_json::Value::Object(meta).to_string()) {
+            self.status = Some((format!("บันทึกข้อมูลเมตาไม่สำเร็จ: {e}"), Instant::now()));
+            return;
+        }
+
+        let cli_bin = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.join(if cfg!(windows) { "wordcraft-cli.exe" } else { "wordcraft-cli" })))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from("wordcraft-cli"));
+
+        let mut cmd = std::process::Command::new(&cli_bin);
+        cmd.arg("thesis");
+        if let Some(md) = &self.wizard.markdown_path {
+            cmd.arg("import-md").arg(md).arg(output);
+        } else {
+            cmd.arg("new").arg(output);
+        }
+        cmd.arg("--profile").arg(&self.wizard.profile_id).arg("--meta").arg(&meta_path);
+
+        match cmd.output() {
+            Ok(res) if res.status.success() => {
+                self.status = Some((format!("สร้างเล่มวิจัยเรียบร้อย: {}", output.display()), Instant::now()));
+                if output.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx"))
+                    && let Some(install) = &self.install
+                    && install.has(App::KhianKrub)
+                {
+                    let _ = install.launch(App::KhianKrub, &[output.to_path_buf()]);
+                }
+            }
+            Ok(res) => {
+                let err = String::from_utf8_lossy(&res.stderr);
+                self.status = Some((format!("สร้างเล่มไม่สำเร็จ: {}", err.trim()), Instant::now()));
+            }
+            Err(e) => {
+                self.status = Some((format!("ไม่พบ wordcraft-cli ({e})"), Instant::now()));
+            }
+        }
+    }
 }
 
 /// A recent file as a card: the picture of its kind with the program's icon, its name, when it
