@@ -1329,7 +1329,8 @@ pub fn check_thesis_format(doc: &Document, profile: &ThesisProfile) -> FormatRep
                     );
                     if let Some(first) = proof_issues.into_iter().find(|pi| matches!(pi.kind, wordcraft_proof::IssueKind::Spelling)) {
                         let word = trimmed.get(first.start..first.end).unwrap_or("");
-                        if word.is_ascii() && word.len() >= 3 {
+                        let is_proper_noun = word.chars().next().is_some_and(char::is_uppercase);
+                        if word.is_ascii() && word.len() >= 3 && !is_proper_noun {
                             issues.push(FormatIssue {
                                 rule: CheckRule::Spelling,
                                 severity: IssueSeverity::Warning,

@@ -1,9 +1,9 @@
-# WunWord · โปรแกรมจัดหน้าเล่มวิจัยและโครงงาน 5 บท
+# wunWord · โปรแกรมจัดหน้าเล่มวิจัยและโครงงาน 5 บท
 
-**WunWord** เป็นโปรแกรมเดสก์ท็อปแบบรวมครบในตัวเดียว (All-in-One) สำหรับจัดหน้าเล่มวิจัย วิทยานิพนธ์ และโครงงาน 5 บทภาษาไทย ทั้งสร้างโครงเล่มอัตโนมัติ แก้ไขเนื้อหา ตรวจรูปแบบ และส่งออก DOCX / PDF
+**wunWord** เป็นโปรแกรมเดสก์ท็อปแบบรวมครบในตัวเดียว (All-in-One) สำหรับจัดหน้าเล่มวิจัย วิทยานิพนธ์ และโครงงาน 5 บทภาษาไทย ทั้งสร้างโครงเล่มอัตโนมัติ แก้ไขเนื้อหา ตรวจรูปแบบ และส่งออก DOCX / PDF
 
 ## เครดิตและที่มาของซอร์สโค้ด (Credits & Attribution)
-โปรเจกต์ **WunWord** พัฒนาต่อยอดจากซอร์สโค้ดโอเพนซอร์สต้นฉบับ (สัญญาอนุญาต MIT OR Apache-2.0):
+โปรเจกต์ **wunWord** พัฒนาต่อยอดจากซอร์สโค้ดโอเพนซอร์สต้นฉบับ (สัญญาอนุญาต MIT OR Apache-2.0):
 - **KrubOffice / เขียนครับ (KhianKrub)** โดย Chanon Sarasuk — [github.com/chanonss/kruboffice-desktop](https://github.com/chanonss/kruboffice-desktop) · [kruboffice.app](https://kruboffice.app/)
 - **WordCraft** โดย storytold — [github.com/storytold/wordcraft](https://github.com/storytold/wordcraft)
 
@@ -19,7 +19,7 @@
 - **ตัวตรวจรูปแบบ & แก้อัตโนมัติ:** ตรวจขอบกระดาษ ฟอนต์ ขนาด ย่อหน้า `keep_next` บรรทัดว่างเกิน สะกดคำ พร้อมปุ่มแก้ไขอัตโนมัติ
 - **Import / Export:** นำเข้า Markdown แยกบทอัตโนมัติ และส่งออก `.docx` / `.pdf`
 
-## การทดสอบและสร้างแพ็กเกจ Windows Portable (`wunword.exe`)
+## การทดสอบและสร้างแพ็กเกจ Windows Portable (`wunWord.exe`)
 ```powershell
 # ทดสอบทั้งหมด
 cargo test --lib
@@ -29,7 +29,7 @@ cargo test -p wordcraft-engine --test thesis_e2e
 cargo test -p wordcraft-cli
 cargo check -p wordcraft-ui-egui
 
-# สร้าง WunWord Portable Bundle (dist\WunWord-windows-x64.zip)
+# สร้าง wunWord Portable Bundle (dist\wunWord-windows-x64.zip)
 cd ..\..
 .\packaging\windows\build-thesis-bundle.ps1
 ```

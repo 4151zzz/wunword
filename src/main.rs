@@ -104,7 +104,7 @@ fn main() {
     #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("WunWord - จัดหน้าเล่มวิจัย")
+            .with_title("wunWord - จัดหน้าเล่มวิจัย")
             .with_app_id("app.wunword.desktop")
             .with_icon(app_icon())
             // 16:10, as most laptop screens (owner, 2026-11-24): two rows of five recent files.

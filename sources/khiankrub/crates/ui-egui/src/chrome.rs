@@ -264,7 +264,7 @@ fn file_place_icon(app: &WordApp) -> Option<&'static str> {
 /// state, where it is kept and Rename (owner, 2026-11-18).
 pub(crate) fn file_pill(app: &mut WordApp, ui: &mut Ui, area: Rect) {
     let t = Tokens::get(ui.ctx()).band();
-    let name = if app.has_document() { app.title_stem() } else { "KhianKrub".to_string() };
+    let name = if app.has_document() { app.title_stem() } else { "wunWord".to_string() };
     let cloud = |p: &egui::Painter, r: Rect| icons::paint(p, r, "cloud", t.text, t.accent);
     let marker: Option<krub_icons::chrome::Marker> = if app.drive_file_name().is_some() { Some(&cloud) } else { None };
     let Some(resp) = krub_icons::chrome::file_pill(ui, area, &name, t.accent, t.text, marker) else { return };

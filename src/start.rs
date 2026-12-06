@@ -654,7 +654,7 @@ impl StartCenter {
                 logo(&ui.painter_at(r), r);
                 if !compact {
                     ui.add_space(2.0);
-                    ui.label(RichText::new("Wun").font(bold(19.0)).color(p.text));
+                    ui.label(RichText::new("wun").font(bold(19.0)).color(p.text));
                     ui.add_space(-ui.spacing().item_spacing.x);
                     ui.label(RichText::new("Word").font(bold(19.0)).color(p.accent));
                 }

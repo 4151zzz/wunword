@@ -14,8 +14,8 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon("../../assets/app-icon/khiankrub.ico")
-        .set("ProductName", "KhianKrub")
-        .set("FileDescription", "KhianKrub word processor (based on WordCraft)")
+        .set("ProductName", "wunWord")
+        .set("FileDescription", "wunWord - 5-Chapter Thai Thesis & Document Formatter (based on KrubOffice / KhianKrub & WordCraft)")
         .set("CompanyName", "Chanon Sarasuk")
         .set(
             "LegalCopyright",

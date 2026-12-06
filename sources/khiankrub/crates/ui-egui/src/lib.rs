@@ -2778,9 +2778,9 @@ impl WordApp {
             ctx.open_url(egui::OpenUrl::new_tab(url));
         }
         let title = if self.has_document() {
-            format!("{}{} - KhianKrub", self.title_stem(), if self.session.dirty { " •" } else { "" })
+            format!("{}{} - wunWord", self.title_stem(), if self.session.dirty { " •" } else { "" })
         } else {
-            "KhianKrub".to_string()
+            "wunWord".to_string()
         };
         if title != self.sent_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
