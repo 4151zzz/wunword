@@ -1,0 +1,28 @@
+name: ThesisLayout CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test root launcher (thesis-layout)
+        run: cargo test --lib
+      - name: Test thesis engine & E2E round-trip
+        working-directory: sources/khiankrub
+        run: |
+          cargo test -p wordcraft-engine --lib thesis
+          cargo test -p wordcraft-engine --test thesis_e2e
+          cargo test -p wordcraft-cli
+      - name: Check editor UI
+        working-directory: sources/khiankrub
+        run: cargo check -p wordcraft-ui-egui

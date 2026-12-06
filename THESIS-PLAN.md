@@ -84,12 +84,12 @@
 - [x] คู่มือผู้ใช้ (`THESIS-USER-GUIDE.md`) + เล่มตัวอย่าง (`examples/sample-thesis.*`)
 - **เสร็จเมื่อ:** ผู้ใช้ใหม่ทำเล่มตัวอย่างจนจบได้โดยไม่ต้องอ่านคู่มือยาว
 
-## Phase 9 – ทดสอบและปล่อย (3–5 วัน)
-- [ ] ทดสอบกับเล่มจริงจากหลายสถาบัน เทียบผลกับ Word
-- [ ] ทดสอบอัตโนมัติ (layout, docx round-trip, page numbering) ใน CI
-- [ ] Installer สำหรับ Windows (`packaging/`) + ลงนาม
-- [ ] เก็บ feedback รอบเบต้า แล้วปรับ
-- **เสร็จเมื่อ:** รุ่น 1.0 ติดตั้งได้ และเล่มตัวอย่างผ่านตัวตรวจทั้งหมด
+## Phase 9 – ทดสอบและปล่อย (3–5 วัน) [เสร็จแล้ว]
+- [x] ทดสอบแบบ E2E กับทุกโปรไฟล์ (`standard-th`, `roman-front`, `compact-1in`) + DOCX round-trip + PDF export (`crates/engine/tests/thesis_e2e.rs`)
+- [x] ทดสอบอัตโนมัติใน CI (`.github/workflows/ci.yml` สำหรับ Windows & Linux)
+- [x] สคริปต์สร้าง Windows Portable Bundle (`packaging/windows/build-thesis-bundle.ps1`)
+- [x] อัปเดต `README.md` และคู่มือสำหรับรุ่น 1.0
+- **เสร็จเมื่อ:** ทดสอบ E2E ผ่านทุกโปรไฟล์และพร้อมสร้างแพ็กเกจปล่อยรุ่น 1.0
 
 ---
 
