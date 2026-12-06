@@ -45,10 +45,10 @@ USAGE:
                                               addNote, refresh, removeCodes, setDocPrefs
                                               (--cmd runs first, e.g. --cmd caret.docEnd)
   wordcraft-cli thesis <subcommand>           Thai 5-chapter thesis & project formatter:
-                                              new <out.docx|dotx|pdf> [--profile ID|FILE.json]
-                                              import-md <in.md> <out.docx|pdf> [--profile ID|FILE.json]
+                                              new <out.docx|dotx|pdf> [--profile ID|FILE.json] [--meta FILE.json]
+                                              import-md <in.md> <out.docx|pdf> [--profile ID|FILE.json] [--meta FILE.json]
                                               update <in.docx> [--save OUT]
-                                              profiles (list built-in profiles as JSON)
+                                              profiles | meta-sample (print built-in JSON configs)
   wordcraft-cli [<command>] -h | --help       this help
   wordcraft-cli --version
 
@@ -251,6 +251,7 @@ const ZOTERO_OPTIONS: &[OptionSpec] = &[
 ];
 const THESIS_OPTIONS: &[OptionSpec] = &[
     OptionSpec { name: "--profile", takes_value: true },
+    OptionSpec { name: "--meta", takes_value: true },
     OptionSpec { name: "--save", takes_value: true },
 ];
 
@@ -538,15 +539,29 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
                         .ok_or_else(|| format!("unknown thesis profile `{id}` (use `thesis profiles`)")),
                 }
             };
+            let load_meta = || -> Result<wordcraft_engine::thesis::ThesisMetadata, String> {
+                match arg_value(&rest, "--meta") {
+                    None => Ok(wordcraft_engine::thesis::ThesisMetadata::default()),
+                    Some(m) => {
+                        let txt = std::fs::read_to_string(&m).map_err(|e| format!("cannot read metadata `{m}`: {e}"))?;
+                        wordcraft_engine::thesis::ThesisMetadata::from_json(&txt).map_err(|e| e.to_string())
+                    }
+                }
+            };
             match sub.as_str() {
                 "profiles" => {
                     let s = serde_json::to_string_pretty(&wordcraft_engine::thesis::ThesisProfile::presets()).map_err(|e| e.to_string())?;
                     write_stdout(|o| writeln!(o, "{s}"))?;
                 }
+                "meta-sample" => {
+                    let s = wordcraft_engine::thesis::ThesisMetadata::default().to_json().map_err(|e| e.to_string())?;
+                    write_stdout(|o| writeln!(o, "{s}"))?;
+                }
                 "new" => {
                     let out = pos(1)?;
                     let profile = load_profile()?;
-                    let sess = wordcraft_engine::thesis::create_thesis_template(&profile).map_err(|e| e.to_string())?;
+                    let meta = load_meta()?;
+                    let sess = wordcraft_engine::thesis::create_thesis_template_with_meta(&profile, &meta).map_err(|e| e.to_string())?;
                     let bytes = wordcraft_engine::thesis::export_thesis_bytes(&sess, &out).map_err(|e| e.to_string())?;
                     std::fs::write(&out, bytes).map_err(|e| format!("cannot write `{out}`: {e}"))?;
                     eprintln!("wrote {out} (profile: {})", profile.id);
@@ -555,8 +570,9 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
                     let inp = pos(1)?;
                     let out = pos(2)?;
                     let profile = load_profile()?;
+                    let meta = load_meta()?;
                     let md = std::fs::read_to_string(&inp).map_err(|e| format!("cannot read `{inp}`: {e}"))?;
-                    let sess = wordcraft_engine::thesis::import_thesis_markdown(&md, &profile).map_err(|e| e.to_string())?;
+                    let sess = wordcraft_engine::thesis::import_thesis_markdown_with_meta(&md, &profile, &meta).map_err(|e| e.to_string())?;
                     let bytes = wordcraft_engine::thesis::export_thesis_bytes(&sess, &out).map_err(|e| e.to_string())?;
                     std::fs::write(&out, bytes).map_err(|e| format!("cannot write `{out}`: {e}"))?;
                     eprintln!("wrote {out} from {inp} (profile: {})", profile.id);

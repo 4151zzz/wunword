@@ -5,8 +5,8 @@ use wordcraft_doc::{Block, Path, StoryRef};
 
 use super::sel_result;
 use crate::thesis::{
-    ThesisProfile, apply_thesis_styles, create_thesis_template, format_thesis_tables, import_thesis_markdown, make_equation_paragraph,
-    update_all_thesis_lists,
+    ThesisMetadata, ThesisProfile, apply_thesis_metadata, apply_thesis_styles, create_thesis_template_with_meta, format_thesis_tables,
+    import_thesis_markdown_with_meta, make_equation_paragraph, update_all_thesis_lists,
 };
 use crate::{CmdError, CommandSpec, p};
 
@@ -20,6 +20,13 @@ fn resolve_profile(v: &Value) -> Result<ThesisProfile, CmdError> {
     Ok(ThesisProfile::default())
 }
 
+fn resolve_metadata(v: &Value) -> Result<ThesisMetadata, CmdError> {
+    if let Some(obj) = v.get("meta").filter(|x| x.is_object()) {
+        return serde_json::from_value(obj.clone()).map_err(|e| CmdError::Params(format!("invalid metadata: {e}")));
+    }
+    Ok(ThesisMetadata::default())
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("thesis.presets", "Thesis Profiles", "Thesis", |_, _| {
@@ -28,12 +35,20 @@ pub fn specs() -> Vec<CommandSpec> {
         .pure(),
         CommandSpec::new("thesis.newTemplate", "New 5-Chapter Thesis Template", "Thesis", |s, v| {
             let profile = resolve_profile(v)?;
-            let generated = create_thesis_template(&profile)?;
+            let meta = resolve_metadata(v)?;
+            let generated = create_thesis_template_with_meta(&profile, &meta)?;
             s.doc = generated.doc;
             s.clamp_selection();
             sel_result(s)
         })
-        .params(r#"{"profile"?: "standard-th|roman-front|compact-1in" | ThesisProfile}"#),
+        .params(r#"{"profile"?: "standard-th|roman-front|compact-1in" | ThesisProfile, "meta"?: ThesisMetadata}"#),
+        CommandSpec::new("thesis.applyMetadata", "Apply Thesis Cover & Metadata", "Thesis", |s, v| {
+            let profile = resolve_profile(v)?;
+            let meta = resolve_metadata(v)?;
+            apply_thesis_metadata(s, &meta, &profile)?;
+            sel_result(s)
+        })
+        .params(r#"{"meta": ThesisMetadata, "profile"?: ...}"#),
         CommandSpec::new("thesis.applyProfile", "Apply Thesis Profile", "Thesis", |s, v| {
             let profile = resolve_profile(v)?;
             apply_thesis_styles(&mut s.doc, &profile);
@@ -61,11 +76,12 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("thesis.importMarkdown", "Import Markdown as 5-Chapter Thesis", "Thesis", |s, v| {
             let md = p::req_str(v, "markdown")?;
             let profile = resolve_profile(v)?;
-            let generated = import_thesis_markdown(md, &profile)?;
+            let meta = resolve_metadata(v)?;
+            let generated = import_thesis_markdown_with_meta(md, &profile, &meta)?;
             s.doc = generated.doc;
             s.clamp_selection();
             sel_result(s)
         })
-        .params(r#"{"markdown": string, "profile"?: ...}"#),
+        .params(r#"{"markdown": string, "profile"?: ..., "meta"?: ThesisMetadata}"#),
     ]
 }

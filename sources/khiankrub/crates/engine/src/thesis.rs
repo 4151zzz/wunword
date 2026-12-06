@@ -159,6 +159,103 @@ impl ThesisProfile {
     }
 }
 
+/// Cover template layout style (Phase 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum CoverStyle {
+    /// Standard Thai graduate thesis / independent study cover.
+    #[default]
+    StandardThai,
+    /// Undergraduate senior project / capstone report cover.
+    ProjectReport,
+}
+
+/// Committee member entry on the approval page (Phase 3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CommitteeMember {
+    pub name: String,
+    pub role: String,
+}
+
+impl Default for CommitteeMember {
+    fn default() -> Self {
+        Self { name: "[ชื่อกรรมการ]".to_string(), role: "กรรมการ".to_string() }
+    }
+}
+
+/// Thesis metadata used to generate cover, inner title, approval page, abstracts, and
+/// acknowledgements (Phase 3).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ThesisMetadata {
+    pub title_th: String,
+    pub title_en: String,
+    pub degree_th: String,
+    pub degree_en: String,
+    pub program_th: String,
+    pub faculty_th: String,
+    pub university_th: String,
+    pub university_en: String,
+    pub author_th: String,
+    pub author_en: String,
+    pub student_id: String,
+    pub advisor_th: String,
+    pub co_advisor_th: Option<String>,
+    pub committee_members: Vec<CommitteeMember>,
+    pub academic_year_th: String,
+    pub academic_year_en: String,
+    pub abstract_th: String,
+    pub abstract_en: String,
+    pub keywords_th: Vec<String>,
+    pub keywords_en: Vec<String>,
+    pub acknowledgements_th: String,
+    pub cover_style: CoverStyle,
+}
+
+impl Default for ThesisMetadata {
+    fn default() -> Self {
+        Self {
+            title_th: "[ชื่อเรื่องงานวิจัย / โครงงานภาษาไทย]".to_string(),
+            title_en: "[Research / Project Title in English]".to_string(),
+            degree_th: "วิทยานิพนธ์".to_string(),
+            degree_en: "A Thesis Submitted in Partial Fulfillment of the Requirements for the Degree".to_string(),
+            program_th: "[สาขาวิชา]".to_string(),
+            faculty_th: "[คณะ]".to_string(),
+            university_th: "[มหาวิทยาลัย / สถาบัน]".to_string(),
+            university_en: "[University / Institute]".to_string(),
+            author_th: "[ชื่อ-นามสกุล ผู้วิจัย]".to_string(),
+            author_en: "[Researcher Full Name]".to_string(),
+            student_id: "[รหัสนักศึกษา]".to_string(),
+            advisor_th: "[ชื่ออาจารย์ที่ปรึกษาหลัก]".to_string(),
+            co_advisor_th: None,
+            committee_members: vec![
+                CommitteeMember { name: "[ชื่อประธานกรรมการ]".to_string(), role: "ประธานกรรมการ".to_string() },
+                CommitteeMember { name: "[ชื่ออาจารย์ที่ปรึกษาหลัก]".to_string(), role: "กรรมการและอาจารย์ที่ปรึกษา".to_string() },
+                CommitteeMember { name: "[ชื่อกรรมการผู้ทรงคุณวุฒิ]".to_string(), role: "กรรมการ".to_string() },
+            ],
+            academic_year_th: "2569".to_string(),
+            academic_year_en: "2026".to_string(),
+            abstract_th: "[เขียนบทคัดย่อภาษาไทย สรุปวัตถุประสงค์ วิธีวิจัย และผลการศึกษา]".to_string(),
+            abstract_en: "[Write English abstract summarizing objectives, methodology, and findings.]".to_string(),
+            keywords_th: vec!["[คำสำคัญ 1]".to_string(), "[คำสำคัญ 2]".to_string()],
+            keywords_en: vec!["[Keyword 1]".to_string(), "[Keyword 2]".to_string()],
+            acknowledgements_th: "[ข้อความขอบคุณอาจารย์ที่ปรึกษา ผู้ทรงคุณวุฒิ และผู้สนับสนุนงานวิจัย]".to_string(),
+            cover_style: CoverStyle::StandardThai,
+        }
+    }
+}
+
+impl ThesisMetadata {
+    pub fn from_json(json_str: &str) -> Result<Self, CmdError> {
+        serde_json::from_str(json_str).map_err(|e| CmdError::Params(format!("invalid thesis metadata JSON: {e}")))
+    }
+
+    pub fn to_json(&self) -> Result<String, CmdError> {
+        serde_json::to_string_pretty(self).map_err(|e| CmdError::Failed(format!("failed to serialize thesis metadata: {e}")))
+    }
+}
+
 fn char_props(font: &str, size: f32, bold: bool) -> CharProps {
     CharProps {
         font: Some(font.to_string()),
@@ -617,37 +714,128 @@ fn populate_front_matter_lists(s: &mut Session, profile: &ThesisProfile) -> Resu
     Ok(())
 }
 
-/// Phase 1 + 2 + 4: Generate a complete 5-chapter Thai thesis template document.
-pub fn create_thesis_template(profile: &ThesisProfile) -> Result<Session, CmdError> {
+/// Phase 3: Build outer cover, inner title page, and approval page with committee signature
+/// lines (placed in Section 0 with no page numbers).
+pub fn build_cover_and_approval_blocks(meta: &ThesisMetadata, profile: &ThesisProfile) -> Blocks {
+    let mut b: Blocks = Vec::new();
+    let kind_label = match meta.cover_style {
+        CoverStyle::StandardThai => format!("{}นี้เป็นส่วนหนึ่งของการศึกษาตามหลักสูตร", meta.degree_th),
+        CoverStyle::ProjectReport => format!("รายงาน{}นี้เป็นส่วนหนึ่งของการศึกษาตามหลักสูตร", meta.degree_th),
+    };
+
+    // Outer cover
+    b.push(para_block(plain_para(&meta.title_th, "ThesisCover")));
+    if !meta.title_en.trim().is_empty() {
+        b.push(para_block(plain_para(&meta.title_en, "ThesisCover")));
+    }
+    b.push(para_block(plain_para("", "ThesisCover")));
+    b.push(para_block(plain_para("โดย", "ThesisCover")));
+    b.push(para_block(plain_para(&meta.author_th, "ThesisCover")));
+    if !meta.student_id.trim().is_empty() && !meta.student_id.starts_with('[') {
+        b.push(para_block(plain_para(&format!("รหัสนักศึกษา {}", meta.student_id), "ThesisCover")));
+    }
+    b.push(para_block(plain_para("", "ThesisCover")));
+    b.push(para_block(plain_para(&kind_label, "ThesisCover")));
+    b.push(para_block(plain_para(&format!("สาขาวิชา{} {}", meta.program_th, meta.faculty_th), "ThesisCover")));
+    b.push(para_block(plain_para(&meta.university_th, "ThesisCover")));
+    b.push(para_block(plain_para(&format!("ปีการศึกษา พ.ศ. {}", meta.academic_year_th), "ThesisCover")));
+
+    // Inner title page
+    b.push(para_block(para_with_page_break(&meta.title_th, "ThesisCover")));
+    if !meta.title_en.trim().is_empty() {
+        b.push(para_block(plain_para(&meta.title_en, "ThesisCover")));
+    }
+    b.push(para_block(plain_para("", "ThesisCover")));
+    b.push(para_block(plain_para(&meta.author_th, "ThesisCover")));
+    if !meta.author_en.trim().is_empty() {
+        b.push(para_block(plain_para(&meta.author_en, "ThesisCover")));
+    }
+    b.push(para_block(plain_para("", "ThesisCover")));
+    b.push(para_block(plain_para(&meta.degree_en, "ThesisCover")));
+    b.push(para_block(plain_para(&meta.university_th, "ThesisCover")));
+    b.push(para_block(plain_para(&format!("ปีการศึกษา พ.ศ. {} ({})", meta.academic_year_th, meta.academic_year_en), "ThesisCover")));
+
+    // Approval page
+    b.push(para_block(para_with_page_break("หน้าอนุมัติ", "ThesisCover")));
+    b.push(para_block(plain_para(
+        &format!(
+            "{} เรื่อง \"{}\" ของ {} ได้รับการพิจารณาอนุมัติจากคณะกรรมการสอบเรียบร้อยแล้ว",
+            meta.degree_th, meta.title_th, meta.author_th
+        ),
+        "Normal",
+    )));
+    b.push(para_block(plain_para(&format!("อาจารย์ที่ปรึกษาหลัก: {}", meta.advisor_th), "Normal")));
+    if let Some(co) = &meta.co_advisor_th
+        && !co.trim().is_empty()
+    {
+        b.push(para_block(plain_para(&format!("อาจารย์ที่ปรึกษาร่วม: {co}"), "Normal")));
+    }
+
+    // Committee signature table (2 columns: role/name + signature line)
+    let cw = profile.content_width_pt();
+    let rows = meta.committee_members.len().max(1);
+    let mut sig_table = wordcraft_doc::Table::new(rows, 2, cw);
+    for (r, member) in meta.committee_members.iter().enumerate() {
+        if let Some(row) = sig_table.rows.get_mut(r) {
+            row.props.cant_split = true;
+            if let Some(c0) = row.cells.get_mut(0) {
+                c0.blocks = vec![para_block(plain_para(&format!("{} ({})", member.name, member.role), "Normal"))];
+            }
+            if let Some(c1) = row.cells.get_mut(1) {
+                let mut sig = plain_para("ลงนาม .................................................", "Normal");
+                sig.props.indent_first = Some(0.0);
+                sig.props.align = Some(Align::Right);
+                c1.blocks = vec![para_block(sig)];
+            }
+        }
+    }
+    b.push(Arc::new(Block::Table(sig_table)));
+    b
+}
+
+/// Phase 3: Build Thai Abstract, English Abstract, and Acknowledgements blocks.
+pub fn build_front_matter_text_blocks(meta: &ThesisMetadata) -> Blocks {
+    let mut b: Blocks = Vec::new();
+    b.push(para_block(plain_para("บทคัดย่อ", "TOCHeading")));
+    b.push(para_block(plain_para(&format!("หัวข้อวิจัย: {}", meta.title_th), "Normal")));
+    b.push(para_block(plain_para(&format!("ผู้วิจัย: {}   อาจารย์ที่ปรึกษา: {}", meta.author_th, meta.advisor_th), "Normal")));
+    b.push(para_block(plain_para(&meta.abstract_th, "Normal")));
+    if !meta.keywords_th.is_empty() {
+        b.push(para_block(plain_para(&format!("คำสำคัญ: {}", meta.keywords_th.join(", ")), "Normal")));
+    }
+
+    b.push(para_block(para_with_page_break("Abstract", "TOCHeading")));
+    b.push(para_block(plain_para(&format!("Title: {}", meta.title_en), "Normal")));
+    b.push(para_block(plain_para(&format!("Author: {}   Academic Year: {}", meta.author_en, meta.academic_year_en), "Normal")));
+    b.push(para_block(plain_para(&meta.abstract_en, "Normal")));
+    if !meta.keywords_en.is_empty() {
+        b.push(para_block(plain_para(&format!("Keywords: {}", meta.keywords_en.join(", ")), "Normal")));
+    }
+
+    b.push(para_block(para_with_page_break("กิตติกรรมประกาศ", "TOCHeading")));
+    b.push(para_block(plain_para(&meta.acknowledgements_th, "Normal")));
+    let mut sign = plain_para(&meta.author_th, "Normal");
+    sign.props.align = Some(Align::Right);
+    sign.props.indent_first = Some(0.0);
+    b.push(para_block(sign));
+    b
+}
+
+/// Phase 1 + 2 + 3 + 4: Generate a complete 5-chapter Thai thesis template document with metadata.
+pub fn create_thesis_template_with_meta(profile: &ThesisProfile, meta: &ThesisMetadata) -> Result<Session, CmdError> {
     let mut doc = Document::new();
-    doc.core.title = "โครงร่างเล่มวิจัย 5 บท".to_string();
-    doc.core.creator = "ThesisLayout".to_string();
+    doc.core.title = meta.title_th.clone();
+    doc.core.creator = meta.author_th.clone();
     apply_thesis_styles(&mut doc, profile);
 
     let mut b: Blocks = Vec::new();
 
-    // Section 0: Cover & Title & Approval (no page numbers)
-    b.push(para_block(plain_para("[ชื่อเรื่องงานวิจัย / โครงงานภาษาไทย]", "ThesisCover")));
-    b.push(para_block(plain_para("[Research / Project Title in English]", "ThesisCover")));
-    b.push(para_block(plain_para("", "ThesisCover")));
-    b.push(para_block(plain_para("โดย", "ThesisCover")));
-    b.push(para_block(plain_para("[ชื่อ-นามสกุล ผู้วิจัย]", "ThesisCover")));
-    b.push(para_block(plain_para("", "ThesisCover")));
-    b.push(para_block(plain_para("[ปริญญานิพนธ์ / โครงงานวิจัยนี้เป็นส่วนหนึ่งของการศึกษาตามหลักสูตร]", "ThesisCover")));
-    b.push(para_block(plain_para("[คณะ / สาขาวิชา / สถาบัน]", "ThesisCover")));
-    b.push(para_block(plain_para("ปีการศึกษา [พ.ศ. 2569]", "ThesisCover")));
-
-    b.push(para_block(para_with_page_break("หน้าอนุมัติ", "ThesisCover")));
-    b.push(para_block(plain_para("คณะกรรมการสอบเห็นชอบให้นับเป็นส่วนหนึ่งของการศึกษา", "Normal")));
+    // Section 0: Cover & Inner Title & Approval (no page numbers)
+    b.extend(build_cover_and_approval_blocks(meta, profile));
     push_section_break(&mut b, profile);
 
     // Section 1: Front Matter (Thai letters ก ข ค or Roman i ii iii)
-    b.push(para_block(plain_para("บทคัดย่อ", "TOCHeading")));
-    b.push(para_block(plain_para("[เขียนบทคัดย่อภาษาไทย สรุปวัตถุประสงค์ วิธีวิจัย และผลการศึกษา]", "Normal")));
-    b.push(para_block(para_with_page_break("Abstract", "TOCHeading")));
-    b.push(para_block(plain_para("[Write English abstract summarizing objectives, methodology, and findings.]", "Normal")));
-    b.push(para_block(para_with_page_break("กิตติกรรมประกาศ", "TOCHeading")));
-    b.push(para_block(plain_para("[ข้อความขอบคุณอาจารย์ที่ปรึกษา ผู้ทรงคุณวุฒิ และผู้สนับสนุนงานวิจัย]", "Normal")));
+    b.extend(build_front_matter_text_blocks(meta));
     b.push(para_block(para_with_page_break("__THESIS_TOC__", "Normal")));
     b.push(para_block(para_with_page_break("__THESIS_LOT__", "Normal")));
     b.push(para_block(para_with_page_break("__THESIS_LOF__", "Normal")));
@@ -710,6 +898,39 @@ pub fn create_thesis_template(profile: &ThesisProfile) -> Result<Session, CmdErr
     Ok(session)
 }
 
+/// Phase 1 + 2 + 4: Generate a complete 5-chapter Thai thesis template document with default metadata.
+pub fn create_thesis_template(profile: &ThesisProfile) -> Result<Session, CmdError> {
+    create_thesis_template_with_meta(profile, &ThesisMetadata::default())
+}
+
+/// Phase 3: Replace Section 0 (cover, inner title, approval page) in an existing thesis document
+/// with freshly generated pages from `meta`.
+pub fn apply_thesis_metadata(s: &mut Session, meta: &ThesisMetadata, profile: &ThesisProfile) -> Result<(), CmdError> {
+    let first_break = s.doc.body.iter().position(|b| match &**b {
+        Block::Para(p) => p.section.is_some(),
+        _ => false,
+    });
+    let mut new_cover = build_cover_and_approval_blocks(meta, profile);
+    if let Some(break_idx) = first_break {
+        let break_block = s.doc.body.get(break_idx).cloned();
+        s.doc.body.drain(..=break_idx);
+        if let Some(bb) = break_block {
+            new_cover.push(bb);
+        }
+        new_cover.append(&mut s.doc.body);
+        s.doc.body = new_cover;
+    } else {
+        push_section_break(&mut new_cover, profile);
+        new_cover.append(&mut s.doc.body);
+        s.doc.body = new_cover;
+    }
+    s.doc.core.title = meta.title_th.clone();
+    s.doc.core.creator = meta.author_th.clone();
+    s.doc.ensure_nonempty();
+    s.clamp_selection();
+    Ok(())
+}
+
 fn is_front_matter_heading(title: &str) -> bool {
     let t = title.trim();
     t.starts_with("บทคัดย่อ") || t.eq_ignore_ascii_case("Abstract") || t.starts_with("กิตติกรรมประกาศ")
@@ -735,18 +956,26 @@ fn is_back_matter_heading(title: &str) -> bool {
 /// - `$$ ... $$` paragraphs become centered equations with `(chapter.eq)` numbering.
 /// - Tables get `header = true` & `cant_split = true`, with `ตาราง:`/`Table:` paragraphs converted to chapter captions.
 pub fn import_thesis_markdown(md: &str, profile: &ThesisProfile) -> Result<Session, CmdError> {
+    import_thesis_markdown_with_meta(md, profile, &ThesisMetadata::default())
+}
+
+/// Phase 7 + 3: Import a Markdown manuscript with explicit cover/approval/front-matter metadata.
+pub fn import_thesis_markdown_with_meta(md: &str, profile: &ThesisProfile, meta: &ThesisMetadata) -> Result<Session, CmdError> {
     let imported = wordcraft_formats::markdown::import(md);
     let mut doc = Document::new();
-    doc.core.title = imported.core.title.clone();
-    doc.core.creator = "ThesisLayout".to_string();
+    doc.core.title = if meta.title_th.starts_with('[') && !imported.core.title.is_empty() {
+        imported.core.title.clone()
+    } else {
+        meta.title_th.clone()
+    };
+    doc.core.creator = meta.author_th.clone();
     doc.numbering = imported.numbering.clone();
     doc.parts = imported.parts.clone();
     apply_thesis_styles(&mut doc, profile);
 
     let mut b: Blocks = Vec::new();
-    // Section 0: Cover placeholder
-    b.push(para_block(plain_para("[ชื่อเรื่องงานวิจัย / โครงงานภาษาไทย]", "ThesisCover")));
-    b.push(para_block(plain_para("โดย [ชื่อ-นามสกุล ผู้วิจัย]", "ThesisCover")));
+    // Section 0: Cover, Inner Title & Approval from metadata
+    b.extend(build_cover_and_approval_blocks(meta, profile));
     push_section_break(&mut b, profile);
 
     let mut front_blocks: Blocks = Vec::new();
@@ -912,11 +1141,12 @@ mod tests {
         let pages = &s.layout().pages;
         assert!(pages.len() >= 10, "expected >= 10 pages, got {}", pages.len());
         let nums: Vec<String> = pages.iter().map(|pg| header_or_footer_text(pg, true)).collect();
-        // Page 0 (cover) and 1 (approval) must be empty.
+        // Page 0 (outer cover), 1 (inner title), and 2 (approval) must be empty.
         assert_eq!(nums.first().map(String::as_str), Some(""));
         assert_eq!(nums.get(1).map(String::as_str), Some(""));
+        assert_eq!(nums.get(2).map(String::as_str), Some(""));
         // Front matter starts with ก.
-        assert_eq!(nums.get(2).map(String::as_str), Some("ก"), "nums={nums:?}");
+        assert_eq!(nums.get(3).map(String::as_str), Some("ก"), "nums={nums:?}");
 
         // DOCX round-trip
         let docx = export_thesis_bytes(&s, "thesis.docx").unwrap();
@@ -976,5 +1206,42 @@ $$E = mc^2$$
 
         let pdf = export_thesis_bytes(&s, "imported.pdf").unwrap();
         assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn metadata_generates_cover_inner_title_approval_and_abstracts() {
+        let meta = ThesisMetadata {
+            title_th: "ระบบจัดหน้าเล่มวิจัยอัตโนมัติ".to_string(),
+            title_en: "Automated Thesis Layout System".to_string(),
+            author_th: "นายสมชาย ใจดี".to_string(),
+            author_en: "Mr. Somchai Jaidee".to_string(),
+            student_id: "65010001".to_string(),
+            advisor_th: "รศ.ดร.วิชัย เก่งมาก".to_string(),
+            university_th: "มหาวิทยาลัยเทคโนโลยีตัวอย่าง".to_string(),
+            academic_year_th: "2569".to_string(),
+            abstract_th: "บทคัดย่อทดสอบ".to_string(),
+            abstract_en: "Test abstract.".to_string(),
+            ..Default::default()
+        };
+        let json = meta.to_json().unwrap();
+        let back = ThesisMetadata::from_json(&json).unwrap();
+        assert_eq!(meta, back);
+
+        let profile = ThesisProfile::default();
+        let mut s = create_thesis_template_with_meta(&profile, &meta).unwrap();
+        let body = s.doc.plain_text(StoryRef::Body);
+        assert!(body.contains("ระบบจัดหน้าเล่มวิจัยอัตโนมัติ"));
+        assert!(body.contains("Automated Thesis Layout System"));
+        assert!(body.contains("นายสมชาย ใจดี"));
+        assert!(body.contains("รศ.ดร.วิชัย เก่งมาก"));
+        assert!(body.contains("หน้าอนุมัติ"));
+        assert!(body.contains("บทคัดย่อทดสอบ"));
+
+        // Re-applying metadata replaces Section 0 cleanly.
+        let mut updated_meta = meta.clone();
+        updated_meta.title_th = "ชื่อเรื่องใหม่หลังแก้ไข".to_string();
+        apply_thesis_metadata(&mut s, &updated_meta, &profile).unwrap();
+        let updated_body = s.doc.plain_text(StoryRef::Body);
+        assert!(updated_body.contains("ชื่อเรื่องใหม่หลังแก้ไข"));
     }
 }
