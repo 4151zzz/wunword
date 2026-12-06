@@ -48,6 +48,7 @@ USAGE:
                                               new <out.docx|dotx|pdf> [--profile ID|FILE.json] [--meta FILE.json]
                                               import-md <in.md> <out.docx|pdf> [--profile ID|FILE.json] [--meta FILE.json]
                                               update <in.docx> [--save OUT]
+                                              check <in.docx> [--profile ID|FILE.json] [--fix] [--save OUT]
                                               profiles | meta-sample (print built-in JSON configs)
   wordcraft-cli [<command>] -h | --help       this help
   wordcraft-cli --version
@@ -252,6 +253,7 @@ const ZOTERO_OPTIONS: &[OptionSpec] = &[
 const THESIS_OPTIONS: &[OptionSpec] = &[
     OptionSpec { name: "--profile", takes_value: true },
     OptionSpec { name: "--meta", takes_value: true },
+    OptionSpec { name: "--fix", takes_value: false },
     OptionSpec { name: "--save", takes_value: true },
 ];
 
@@ -586,6 +588,22 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
                     let bytes = wordcraft_engine::thesis::export_thesis_bytes(&sess, &out).map_err(|e| e.to_string())?;
                     std::fs::write(&out, bytes).map_err(|e| format!("cannot write `{out}`: {e}"))?;
                     eprintln!("updated {out}");
+                }
+                "check" => {
+                    let inp = pos(1)?;
+                    let profile = load_profile()?;
+                    let mut sess = open(&inp)?;
+                    let fix = rest.iter().any(|a| a == "--fix");
+                    let fixed = if fix { wordcraft_engine::thesis::auto_fix_thesis_format(&mut sess.doc, &profile) } else { 0 };
+                    let report = wordcraft_engine::thesis::check_thesis_format(&sess.doc, &profile);
+                    if fix {
+                        let out = arg_value(&rest, "--save").unwrap_or(inp);
+                        let bytes = wordcraft_engine::thesis::export_thesis_bytes(&sess, &out).map_err(|e| e.to_string())?;
+                        std::fs::write(&out, bytes).map_err(|e| format!("cannot write `{out}`: {e}"))?;
+                        eprintln!("auto-fixed {fixed} items and saved {out}");
+                    }
+                    let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+                    write_stdout(|o| writeln!(o, "{json}"))?;
                 }
                 other => return Err(format!("unknown thesis subcommand `{other}`\n\n{USAGE}").into()),
             }

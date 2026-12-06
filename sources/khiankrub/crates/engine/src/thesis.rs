@@ -798,7 +798,7 @@ pub fn build_front_matter_text_blocks(meta: &ThesisMetadata) -> Blocks {
     let mut b: Blocks = Vec::new();
     b.push(para_block(plain_para("บทคัดย่อ", "TOCHeading")));
     b.push(para_block(plain_para(&format!("หัวข้อวิจัย: {}", meta.title_th), "Normal")));
-    b.push(para_block(plain_para(&format!("ผู้วิจัย: {}   อาจารย์ที่ปรึกษา: {}", meta.author_th, meta.advisor_th), "Normal")));
+    b.push(para_block(plain_para(&format!("ผู้วิจัย: {} อาจารย์ที่ปรึกษา: {}", meta.author_th, meta.advisor_th), "Normal")));
     b.push(para_block(plain_para(&meta.abstract_th, "Normal")));
     if !meta.keywords_th.is_empty() {
         b.push(para_block(plain_para(&format!("คำสำคัญ: {}", meta.keywords_th.join(", ")), "Normal")));
@@ -806,7 +806,7 @@ pub fn build_front_matter_text_blocks(meta: &ThesisMetadata) -> Blocks {
 
     b.push(para_block(para_with_page_break("Abstract", "TOCHeading")));
     b.push(para_block(plain_para(&format!("Title: {}", meta.title_en), "Normal")));
-    b.push(para_block(plain_para(&format!("Author: {}   Academic Year: {}", meta.author_en, meta.academic_year_en), "Normal")));
+    b.push(para_block(plain_para(&format!("Author: {} Academic Year: {}", meta.author_en, meta.academic_year_en), "Normal")));
     b.push(para_block(plain_para(&meta.abstract_en, "Normal")));
     if !meta.keywords_en.is_empty() {
         b.push(para_block(plain_para(&format!("Keywords: {}", meta.keywords_en.join(", ")), "Normal")));
@@ -1102,6 +1102,383 @@ pub fn export_thesis_bytes(session: &Session, path_or_ext: &str) -> Result<Vec<u
     io::save_bytes(path_or_ext, &session.doc).map_err(|e| CmdError::Failed(format!("export failed: {e}")))
 }
 
+/// Severity of a thesis format check issue (Phase 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IssueSeverity {
+    Error,
+    Warning,
+}
+
+/// Rule identifier for a thesis format issue (Phase 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CheckRule {
+    PaperSize,
+    Margins,
+    FontFamily,
+    FontSize,
+    LineSpacing,
+    FirstLineIndent,
+    HeadingKeepNext,
+    BlankParagraphRun,
+    TableFormatting,
+    MissingSection,
+    Spelling,
+}
+
+/// One detected formatting or proofing issue (Phase 6).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatIssue {
+    pub rule: CheckRule,
+    pub severity: IssueSeverity,
+    pub message: String,
+    pub path: Option<Path>,
+    pub fixable: bool,
+}
+
+/// Summary report from [`check_thesis_format`] (Phase 6).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatReport {
+    pub profile_id: String,
+    pub issue_count: usize,
+    pub fixable_count: usize,
+    pub issues: Vec<FormatIssue>,
+}
+
+/// Phase 6: Check `doc` against `profile` rules (paper size, margins, font family/size,
+/// line spacing, first-line indent, heading keep-next, excessive blank paragraphs, table headers,
+/// 5-chapter completeness, and Thai/English proofing).
+pub fn check_thesis_format(doc: &Document, profile: &ThesisProfile) -> FormatReport {
+    let mut issues: Vec<FormatIssue> = Vec::new();
+    let tol = 2.0f32;
+
+    for (sec_idx, (_, sec)) in doc.sections().into_iter().enumerate() {
+        if (sec.page_w - profile.paper_width_pt).abs() > tol || (sec.page_h - profile.paper_height_pt).abs() > tol {
+            issues.push(FormatIssue {
+                rule: CheckRule::PaperSize,
+                severity: IssueSeverity::Error,
+                message: format!(
+                    "Section {} ขนาดกระดาษ ({:.1}×{:.1} pt) ไม่ตรงกับโปรไฟล์ ({:.1}×{:.1} pt)",
+                    sec_idx + 1,
+                    sec.page_w,
+                    sec.page_h,
+                    profile.paper_width_pt,
+                    profile.paper_height_pt
+                ),
+                path: None,
+                fixable: true,
+            });
+        }
+        if (sec.margin_top - profile.margin_top_pt).abs() > tol
+            || (sec.margin_bottom - profile.margin_bottom_pt).abs() > tol
+            || (sec.margin_left - profile.margin_left_pt).abs() > tol
+            || (sec.margin_right - profile.margin_right_pt).abs() > tol
+        {
+            issues.push(FormatIssue {
+                rule: CheckRule::Margins,
+                severity: IssueSeverity::Error,
+                message: format!(
+                    "Section {} ขอบกระดาษไม่ตรงโปรไฟล์ (ซ้าย {:.0}/บน {:.0}/ล่าง {:.0}/ขวา {:.0} pt)",
+                    sec_idx + 1,
+                    sec.margin_left,
+                    sec.margin_top,
+                    sec.margin_bottom,
+                    sec.margin_right
+                ),
+                path: None,
+                fixable: true,
+            });
+        }
+    }
+
+    let mut blank_run = 0usize;
+    for (idx, block) in doc.body.iter().enumerate() {
+        let p_path = Path::top(idx);
+        match &**block {
+            Block::Para(p) => {
+                let text = p.plain_text();
+                let trimmed = text.trim();
+                let style = p.props.style.as_deref().unwrap_or("Normal");
+
+                if trimmed.is_empty() && p.section.is_none() && p.objects.is_empty() {
+                    blank_run += 1;
+                    if blank_run == 2 {
+                        issues.push(FormatIssue {
+                            rule: CheckRule::BlankParagraphRun,
+                            severity: IssueSeverity::Warning,
+                            message: "พบบรรทัดว่างติดกันหลายบรรทัด (อาจทำให้เกิดหน้าว่างเกิน)".to_string(),
+                            path: Some(p_path.clone()),
+                            fixable: true,
+                        });
+                    }
+                    continue;
+                }
+                blank_run = 0;
+
+                // Font & size overrides on runs (skip generated TOC headings/entries)
+                if !style.starts_with("TOC") {
+                    let expected_size = match style {
+                        "Heading1" | "ThesisCover" => profile.chapter_size_pt,
+                        "Heading2" => profile.heading1_size_pt,
+                        "Heading3" => profile.heading2_size_pt,
+                        "Caption" => profile.caption_size_pt,
+                        _ => profile.body_size_pt,
+                    };
+                    for run in &p.runs {
+                        if let Some(font) = &run.props.font
+                            && !font.eq_ignore_ascii_case(&profile.font_family)
+                        {
+                            issues.push(FormatIssue {
+                                rule: CheckRule::FontFamily,
+                                severity: IssueSeverity::Warning,
+                                message: format!("ฟอนต์ `{font}` ไม่ตรงกับโปรไฟล์ `{}`", profile.font_family),
+                                path: Some(p_path.clone()),
+                                fixable: true,
+                            });
+                            break;
+                        }
+                        if let Some(sz) = run.props.size
+                            && (sz - expected_size).abs() > 0.5
+                        {
+                            issues.push(FormatIssue {
+                                rule: CheckRule::FontSize,
+                                severity: IssueSeverity::Warning,
+                                message: format!("ขนาดตัวอักษร {sz:.1} pt ไม่ตรงกับค่ามาตรฐาน {expected_size:.1} pt"),
+                                path: Some(p_path.clone()),
+                                fixable: true,
+                            });
+                            break;
+                        }
+                    }
+                }
+
+                // Line spacing override
+                if let Some(LineSpacing::Multiple(m)) = p.props.line_spacing
+                    && (m - profile.line_spacing).abs() > 0.1
+                {
+                    issues.push(FormatIssue {
+                        rule: CheckRule::LineSpacing,
+                        severity: IssueSeverity::Warning,
+                        message: format!("ระยะบรรทัด {m:.2} ไม่ตรงกับโปรไฟล์ {:.2}", profile.line_spacing),
+                        path: Some(p_path.clone()),
+                        fixable: true,
+                    });
+                }
+
+                // First-line indent on Normal body paragraphs (skip centered/right-aligned lines)
+                if style == "Normal"
+                    && !trimmed.is_empty()
+                    && !trimmed.starts_with("__THESIS_")
+                    && p.props.numbering.is_none()
+                    && !matches!(p.props.align, Some(Align::Center | Align::Right))
+                    && let Some(ind) = p.props.indent_first
+                    && (ind - profile.first_line_indent_pt).abs() > tol
+                {
+                    issues.push(FormatIssue {
+                        rule: CheckRule::FirstLineIndent,
+                        severity: IssueSeverity::Warning,
+                        message: format!("ย่อหน้าแรก {ind:.1} pt ไม่ตรงกับโปรไฟล์ {:.1} pt", profile.first_line_indent_pt),
+                        path: Some(p_path.clone()),
+                        fixable: true,
+                    });
+                }
+
+                // Heading keep_next check (orphan heading protection)
+                if matches!(style, "Heading1" | "Heading2" | "Heading3") {
+                    let resolved = doc.styles.resolve_para(&p.props);
+                    if !resolved.keep_next {
+                        issues.push(FormatIssue {
+                            rule: CheckRule::HeadingKeepNext,
+                            severity: IssueSeverity::Warning,
+                            message: format!("หัวข้อ \"{trimmed}\" ยังไม่ตั้ง Keep with next (อาจตกอยู่ท้ายหน้า)"),
+                            path: Some(p_path.clone()),
+                            fixable: true,
+                        });
+                    }
+                }
+
+                // Proofing: double spaces, misplaced space before Thai combining marks, and English spelling
+                if !trimmed.is_empty() {
+                    if trimmed.contains("  ") {
+                        issues.push(FormatIssue {
+                            rule: CheckRule::Spelling,
+                            severity: IssueSeverity::Warning,
+                            message: "พบช่องว่างซ้ำ (double space) ในย่อหน้า".to_string(),
+                            path: Some(p_path.clone()),
+                            fixable: true,
+                        });
+                    }
+                    let has_dangling_thai_mark = trimmed.chars().zip(trimmed.chars().skip(1)).any(|(a, b)| {
+                        a == ' ' && matches!(b, '\u{0E31}' | '\u{0E34}'..='\u{0E3A}' | '\u{0E47}'..='\u{0E4E}')
+                    });
+                    if has_dangling_thai_mark {
+                        issues.push(FormatIssue {
+                            rule: CheckRule::Spelling,
+                            severity: IssueSeverity::Warning,
+                            message: "พบวรรณยุกต์/สระลอยหลังช่องว่าง".to_string(),
+                            path: Some(p_path.clone()),
+                            fixable: false,
+                        });
+                    }
+                    let proof_issues = wordcraft_proof::check_text(
+                        trimmed,
+                        &[(0..trimmed.len(), wordcraft_proof::ProofLang::En)],
+                    );
+                    if let Some(first) = proof_issues.into_iter().find(|pi| matches!(pi.kind, wordcraft_proof::IssueKind::Spelling)) {
+                        let word = trimmed.get(first.start..first.end).unwrap_or("");
+                        if word.is_ascii() && word.len() >= 3 {
+                            issues.push(FormatIssue {
+                                rule: CheckRule::Spelling,
+                                severity: IssueSeverity::Warning,
+                                message: format!("คำภาษาอังกฤษอาจสะกดผิด: `{word}`"),
+                                path: Some(p_path.clone()),
+                                fixable: false,
+                            });
+                        }
+                    }
+                }
+            }
+            Block::Table(t) => {
+                blank_run = 0;
+                // Skip signature table (2 cols with "ลงนาม")
+                let is_sig = t.rows.first().is_some_and(|r| r.cells.len() == 2 && r.cells.get(1).is_some_and(|c| c.blocks.iter().any(|b| match &**b { Block::Para(p) => p.plain_text().contains("ลงนาม"), _ => false })));
+                if !is_sig {
+                    let missing_header = t.rows.first().is_some_and(|r| !r.props.header);
+                    let missing_cant_split = t.rows.iter().any(|r| !r.props.cant_split);
+                    if missing_header || missing_cant_split {
+                        issues.push(FormatIssue {
+                            rule: CheckRule::TableFormatting,
+                            severity: IssueSeverity::Warning,
+                            message: "ตารางยังไม่ตั้งค่าซ้ำหัวตาราง (header) หรือกันตัดแถวข้ามหน้า (cantSplit)".to_string(),
+                            path: Some(p_path),
+                            fixable: true,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Completeness check for 5 chapters + TOC + Bibliography
+    let body_text = doc.plain_text(StoryRef::Body);
+    for required in ["สารบัญ", "บทที่ 1", "บทที่ 2", "บทที่ 3", "บทที่ 4", "บทที่ 5", "บรรณานุกรม"] {
+        if !body_text.contains(required) {
+            issues.push(FormatIssue {
+                rule: CheckRule::MissingSection,
+                severity: IssueSeverity::Error,
+                message: format!("ไม่พบหัวข้อสำคัญ `{required}` ในเอกสาร"),
+                path: None,
+                fixable: false,
+            });
+        }
+    }
+
+    let issue_count = issues.len();
+    let fixable_count = issues.iter().filter(|i| i.fixable).count();
+    FormatReport {
+        profile_id: profile.id.clone(),
+        issue_count,
+        fixable_count,
+        issues,
+    }
+}
+
+/// Phase 6: Automatically fix all fixable formatting issues in `doc` according to `profile`.
+/// Returns the number of adjustments made.
+pub fn auto_fix_thesis_format(doc: &mut Document, profile: &ThesisProfile) -> usize {
+    let mut fixed = 0usize;
+    apply_thesis_styles(doc, profile);
+
+    // Fix section geometry across all section breaks and last_section.
+    for block in &mut doc.body {
+        if let Block::Para(p) = &**block
+            && p.section.is_some()
+            && let Block::Para(pm) = Arc::make_mut(block)
+            && let Some(sec) = &mut pm.section
+        {
+            apply_section_geometry(sec, profile);
+            fixed += 1;
+        }
+    }
+    apply_section_geometry(&mut doc.last_section, profile);
+
+    // Collapse runs of >= 2 consecutive empty paragraphs without section/page breaks,
+    // and clear conflicting per-run font/size/line-spacing overrides.
+    let mut cleaned: Blocks = Vec::with_capacity(doc.body.len());
+    let mut blank_run = 0usize;
+    for block in doc.body.drain(..) {
+        match &*block {
+            Block::Para(p) => {
+                let text = p.plain_text();
+                let trimmed = text.trim();
+                let is_plain_blank = trimmed.is_empty() && p.section.is_none() && p.objects.is_empty() && p.props.page_break_before != Some(true);
+                if is_plain_blank {
+                    blank_run += 1;
+                    if blank_run >= 2 {
+                        fixed += 1;
+                        continue;
+                    }
+                    cleaned.push(block);
+                    continue;
+                }
+                blank_run = 0;
+
+                let mut p_owned = p.clone();
+                let mut changed = false;
+                for run in &mut p_owned.runs {
+                    if run.props.font.take().is_some() {
+                        changed = true;
+                    }
+                    if run.props.font_cs.take().is_some() {
+                        changed = true;
+                    }
+                    if run.props.size.take().is_some() {
+                        changed = true;
+                    }
+                    if run.props.size_cs.take().is_some() {
+                        changed = true;
+                    }
+                }
+                while let Some(pos) = p_owned.text.find("  ") {
+                    if p_owned.delete(pos, pos + 1).is_err() {
+                        break;
+                    }
+                    changed = true;
+                }
+                if p_owned.props.line_spacing.take().is_some() {
+                    changed = true;
+                }
+                let style = p_owned.props.style.as_deref().unwrap_or("Normal");
+                if style == "Normal" && p_owned.props.indent_first.is_some() {
+                    p_owned.props.indent_first = None;
+                    changed = true;
+                }
+                if matches!(style, "Heading1" | "Heading2" | "Heading3") && p_owned.props.keep_next != Some(true) {
+                    p_owned.props.keep_next = Some(true);
+                    changed = true;
+                }
+                if changed {
+                    fixed += 1;
+                    cleaned.push(para_block(p_owned));
+                } else {
+                    cleaned.push(block);
+                }
+            }
+            _ => {
+                blank_run = 0;
+                cleaned.push(block);
+            }
+        }
+    }
+    doc.body = cleaned;
+    doc.ensure_nonempty();
+    format_thesis_tables(doc);
+    fixed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1243,5 +1620,34 @@ $$E = mc^2$$
         apply_thesis_metadata(&mut s, &updated_meta, &profile).unwrap();
         let updated_body = s.doc.plain_text(StoryRef::Body);
         assert!(updated_body.contains("ชื่อเรื่องใหม่หลังแก้ไข"));
+    }
+
+    #[test]
+    fn format_checker_detects_and_auto_fixes_violations() {
+        let profile = ThesisProfile::default();
+        let mut s = create_thesis_template(&profile).unwrap();
+
+        // Clean template should have 0 formatting errors.
+        let clean = check_thesis_format(&s.doc, &profile);
+        assert_eq!(clean.issue_count, 0, "unexpected issues: {:?}", clean.issues);
+
+        // Introduce violations: wrong margin, wrong font/size, double space, consecutive blanks.
+        s.doc.last_section.margin_left = 36.0;
+        let mut bad_p = Paragraph::with_text("ข้อความ  ทดสอบ", CharProps { font: Some("Arial".into()), size: Some(12.0), ..Default::default() });
+        bad_p.props.indent_first = Some(0.0);
+        s.doc.body.push(para_block(bad_p));
+        s.doc.body.push(para_block(Paragraph::new()));
+        s.doc.body.push(para_block(Paragraph::new()));
+
+        let report = check_thesis_format(&s.doc, &profile);
+        assert!(report.issues.iter().any(|i| i.rule == CheckRule::Margins));
+        assert!(report.issues.iter().any(|i| i.rule == CheckRule::FontFamily));
+        assert!(report.issues.iter().any(|i| i.rule == CheckRule::FirstLineIndent));
+        assert!(report.issues.iter().any(|i| i.rule == CheckRule::BlankParagraphRun));
+
+        let fixed = auto_fix_thesis_format(&mut s.doc, &profile);
+        assert!(fixed > 0);
+        let after = check_thesis_format(&s.doc, &profile);
+        assert_eq!(after.issue_count, 0, "remaining issues: {:?}", after.issues);
     }
 }

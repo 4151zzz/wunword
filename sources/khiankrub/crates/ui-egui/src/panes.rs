@@ -576,6 +576,15 @@ fn thesis_nav(app: &mut WordApp, ui: &mut Ui) {
         if ui.button("อัปเดตสารบัญ").clicked() {
             let _ = app.run("thesis.updateAll", json!({}));
         }
+        if ui.button("ตรวจรูปแบบ").clicked() {
+            let report = wordcraft_engine::thesis::check_thesis_format(&app.session.doc, &wordcraft_engine::thesis::ThesisProfile::default());
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("thesis_format_report"), report));
+        }
+        if ui.button("แก้อัตโนมัติ").clicked() {
+            let _ = app.run("thesis.autoFix", json!({}));
+            let report = wordcraft_engine::thesis::check_thesis_format(&app.session.doc, &wordcraft_engine::thesis::ThesisProfile::default());
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("thesis_format_report"), report));
+        }
     });
     ui.separator();
 
@@ -626,6 +635,23 @@ fn thesis_nav(app: &mut WordApp, ui: &mut Ui) {
     }
     ui.add_space(6.0);
     ui.label(egui::RichText::new(format!("ครบ {done_count} / {} ส่วน", targets.len())).small().weak());
+
+    if let Some(report) = ui.data(|d| d.get_temp::<wordcraft_engine::thesis::FormatReport>(egui::Id::new("thesis_format_report"))) {
+        ui.separator();
+        ui.label(egui::RichText::new(format!("ผลตรวจรูปแบบ: {} จุด (แก้ได้อัตโนมัติ {})", report.issue_count, report.fixable_count)).font(semibold(12.5)));
+        for issue in report.issues.iter().take(50) {
+            let icon = match issue.severity {
+                wordcraft_engine::thesis::IssueSeverity::Error => "✖",
+                wordcraft_engine::thesis::IssueSeverity::Warning => "⚠",
+            };
+            let btn = ui.add(egui::Button::new(egui::RichText::new(format!("{icon} {}", issue.message)).size(11.5)).frame(false));
+            if btn.clicked()
+                && let Some(path) = &issue.path
+            {
+                jump_to = Some(path.clone());
+            }
+        }
+    }
 
     if let Some(path) = jump_to {
         let _ = app.run("caret.set", json!({"pos": Pos { story: StoryRef::Body, path, off: 0 }}));

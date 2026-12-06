@@ -5,8 +5,8 @@ use wordcraft_doc::{Block, Path, StoryRef};
 
 use super::sel_result;
 use crate::thesis::{
-    ThesisMetadata, ThesisProfile, apply_thesis_metadata, apply_thesis_styles, create_thesis_template_with_meta, format_thesis_tables,
-    import_thesis_markdown_with_meta, make_equation_paragraph, update_all_thesis_lists,
+    ThesisMetadata, ThesisProfile, apply_thesis_metadata, apply_thesis_styles, auto_fix_thesis_format, check_thesis_format,
+    create_thesis_template_with_meta, format_thesis_tables, import_thesis_markdown_with_meta, make_equation_paragraph, update_all_thesis_lists,
 };
 use crate::{CmdError, CommandSpec, p};
 
@@ -83,5 +83,19 @@ pub fn specs() -> Vec<CommandSpec> {
             sel_result(s)
         })
         .params(r#"{"markdown": string, "profile"?: ..., "meta"?: ThesisMetadata}"#),
+        CommandSpec::new("thesis.checkFormat", "Check Thesis Format Rules", "Thesis", |s, v| {
+            let profile = resolve_profile(v)?;
+            let report = check_thesis_format(&s.doc, &profile);
+            serde_json::to_value(report).map_err(|e| CmdError::Failed(e.to_string()))
+        })
+        .pure()
+        .params(r#"{"profile"?: "standard-th|roman-front|compact-1in" | ThesisProfile}"#),
+        CommandSpec::new("thesis.autoFix", "Auto-Fix Thesis Format Issues", "Thesis", |s, v| {
+            let profile = resolve_profile(v)?;
+            let fixed = auto_fix_thesis_format(&mut s.doc, &profile);
+            let report = check_thesis_format(&s.doc, &profile);
+            Ok(json!({ "fixed": fixed, "report": report }))
+        })
+        .params(r#"{"profile"?: "standard-th|roman-front|compact-1in" | ThesisProfile}"#),
     ]
 }
