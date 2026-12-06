@@ -1,0 +1,1184 @@
+//! Keyboard: typing, editing keys and command shortcuts (the user's custom keys from Customize
+//! Keyboard first, then the registry's `shortcut` fields).
+
+use egui::{Key, Modifiers};
+use serde_json::{Value, json};
+
+use crate::WordApp;
+
+/// The registry's name for a key.
+pub fn key_name(k: Key) -> Option<&'static str> {
+    Some(match k {
+        Key::ArrowLeft => "Left",
+        Key::ArrowRight => "Right",
+        Key::ArrowUp => "Up",
+        Key::ArrowDown => "Down",
+        Key::Home => "Home",
+        Key::End => "End",
+        Key::PageUp => "PageUp",
+        Key::PageDown => "PageDown",
+        Key::Enter => "Enter",
+        Key::Tab => "Tab",
+        Key::Backspace => "Backspace",
+        Key::Delete => "Delete",
+        Key::Escape => "Escape",
+        Key::Space => "Space",
+        Key::Insert => "Insert",
+        Key::Equals | Key::Plus => "=",
+        Key::Minus => "-",
+        Key::Period => ".",
+        Key::Comma => ",",
+        Key::OpenBracket => "[",
+        Key::CloseBracket => "]",
+        Key::Num0 => "0",
+        Key::Num1 => "1",
+        Key::Num2 => "2",
+        Key::Num3 => "3",
+        Key::Num4 => "4",
+        Key::Num5 => "5",
+        Key::Num6 => "6",
+        Key::Num7 => "7",
+        Key::Num8 => "8",
+        Key::Num9 => "9",
+        Key::F1 => "F1",
+        Key::F2 => "F2",
+        Key::F3 => "F3",
+        Key::F4 => "F4",
+        Key::F5 => "F5",
+        Key::F6 => "F6",
+        Key::F7 => "F7",
+        Key::F8 => "F8",
+        Key::F9 => "F9",
+        Key::F10 => "F10",
+        Key::F11 => "F11",
+        Key::F12 => "F12",
+        Key::A => "A",
+        Key::B => "B",
+        Key::C => "C",
+        Key::D => "D",
+        Key::E => "E",
+        Key::F => "F",
+        Key::G => "G",
+        Key::H => "H",
+        Key::I => "I",
+        Key::J => "J",
+        Key::K => "K",
+        Key::L => "L",
+        Key::M => "M",
+        Key::N => "N",
+        Key::O => "O",
+        Key::P => "P",
+        Key::Q => "Q",
+        Key::R => "R",
+        Key::S => "S",
+        Key::T => "T",
+        Key::U => "U",
+        Key::V => "V",
+        Key::W => "W",
+        Key::X => "X",
+        Key::Y => "Y",
+        Key::Z => "Z",
+        _ => return None,
+    })
+}
+
+/// A key with its modifiers as the registry writes shortcuts (`Mod+Shift+K`).
+pub fn combo(m: Modifiers, key: &str, with_shift: bool) -> String {
+    let mut s = String::new();
+    if m.command {
+        s.push_str("Mod+");
+    }
+    if m.ctrl && !m.command {
+        s.push_str("Ctrl+");
+    }
+    if m.mac_cmd && m.ctrl {
+        s.push_str("Ctrl+");
+    }
+    if m.alt {
+        s.push_str("Alt+");
+    }
+    if m.shift && with_shift {
+        s.push_str("Shift+");
+    }
+    s.push_str(key);
+    s
+}
+
+/// Shortcuts for interface commands (`ui.*`), which aren't in the engine's keymap: Alt+Q moves
+/// to "Tell me" command search, as in Word for Windows (#819). Not on macOS, where Option+Q types
+/// a character. On macOS ⌘⌥R collapses or expands the ribbon, as in Word for Mac.
+fn ui_shortcut(key: Key, m: Modifiers) -> Option<(&'static str, Value)> {
+    let alt_only = m.alt && !m.command && !m.ctrl && !m.mac_cmd && !m.shift;
+    let mac_cmd_alt = cfg!(target_os = "macos") && m.mac_cmd && m.alt && !m.ctrl && !m.shift;
+    match key {
+        Key::Q if alt_only && !cfg!(target_os = "macos") => Some(("ui.dialog", json!({"name": "commands"}))),
+        Key::R if mac_cmd_alt => Some(("ui.collapseRibbon", json!({}))),
+        _ => None,
+    }
+}
+
+/// Find and run the command bound to this key. Returns true if handled.
+fn dispatch(app: &mut WordApp, key: Key, m: Modifiers) -> bool {
+    if browser_clipboard_key(app, key, m) {
+        return false;
+    }
+    if let Some((id, params)) = ui_shortcut(key, m) {
+        let _ = app.run(id, params);
+        return true;
+    }
+    let Some(name) = key_name(key) else { return false };
+    let reg = app.session.registry.clone();
+    if let Some(spec) = app.session.keymap.resolve(&reg, &combo(m, name, true)) {
+        let _ = app.run(spec.id, json!({}));
+        return true;
+    }
+    // Shift extends caret movement; Shift+Backspace still erases (#707).
+    if m.shift
+        && let Some(spec) = app.session.keymap.resolve(&reg, &combo(m, name, false))
+        && let Some(params) = shift_variant_params(spec.id)
+    {
+        let _ = app.run(spec.id, params);
+        return true;
+    }
+    false
+}
+
+/// Web: Ctrl/⌘ + C, X or V, which reach the app as the browser's copy, cut and paste events
+/// (`Event::Copy`, `Event::Cut`, `Event::Paste`). Running them from the key press as well read the
+/// clipboard a second time and sometimes pasted twice (owner, 2026-12-02). The web is the host
+/// that reads the clipboard asynchronously.
+fn browser_clipboard_key(app: &WordApp, key: Key, m: Modifiers) -> bool {
+    app.services.read_clipboard_async.is_some() && m.command && !m.shift && !m.alt && matches!(key, Key::C | Key::X | Key::V)
+}
+
+/// Web: whether the browser's own action for this key press is cancelled because it is one of
+/// the app's Cmd (macOS) / Ctrl shortcuts in `keymap`. In a browser ⌘D bookmarks the page, ⌘L
+/// goes to the address bar, ⌘J opens Downloads, ⌘F the page's find bar, ⌘H hides the browser;
+/// in KhianKrub they are Font, Align Left, Justify, Find and Replace. The app still gets the key.
+/// Cut, Copy and Paste stay the browser's: its clipboard events bring them in.
+pub fn takes_key_from_browser(reg: &wordcraft_engine::Registry, keymap: &wordcraft_engine::KeyMap, key: Key, m: Modifiers) -> bool {
+    if !m.command {
+        return false;
+    }
+    if key == Key::V || (matches!(key, Key::C | Key::X) && !m.shift && !m.alt) {
+        return false;
+    }
+    if ui_shortcut(key, m).is_some() {
+        return true;
+    }
+    let Some(name) = key_name(key) else { return false };
+    keymap.resolve(reg, &combo(m, name, true)).is_some()
+        || (m.shift && keymap.resolve(reg, &combo(m, name, false)).and_then(|spec| shift_variant_params(spec.id)).is_some())
+}
+
+/// How a command bound to a plain key runs when Shift is also held and nothing is bound to the
+/// shifted combo: caret moves extend the selection, Backspace erases as usual (#707).
+fn shift_variant_params(id: &str) -> Option<Value> {
+    if id.starts_with("caret.") {
+        Some(json!({"extend": true}))
+    } else if id == "text.backspace" {
+        Some(json!({}))
+    } else {
+        None
+    }
+}
+
+/// Shift+Delete, which cuts the selection and does nothing without one, as in Word for Windows
+/// (#1669). On Windows the windowing layer already sends it as a Cut; elsewhere it arrives as the
+/// key, and no shortcut was bound to it.
+fn is_shift_delete(key: Key, m: Modifiers) -> bool {
+    key == Key::Delete && m.shift && !m.command && !m.ctrl && !m.alt && !m.mac_cmd
+}
+
+/// Shift+F10 opens the context menu, as the Menu key does (#821). (The Menu key itself doesn't
+/// reach the app: the windowing layer drops it.)
+fn is_context_menu_key(key: Key, m: Modifiers) -> bool {
+    key == Key::F10 && m.shift && !m.command && !m.alt && !m.ctrl
+}
+
+/// F1–F12: shortcuts on these work without the canvas focused.
+fn is_function_key(key: Key) -> bool {
+    matches!(key, Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5 | Key::F6 | Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::F11 | Key::F12)
+}
+
+/// Keys while editing inside an equation. Returns true when handled.
+fn equation_key(app: &mut WordApp, key: Key, m: Modifiers) -> bool {
+    if m.command || m.alt || (m.ctrl && !cfg!(target_os = "macos")) {
+        return false;
+    }
+    let (id, params) = match key {
+        Key::ArrowLeft => ("equation.move", json!({"dir": "left"})),
+        Key::ArrowRight => ("equation.move", json!({"dir": "right"})),
+        Key::ArrowUp => ("equation.move", json!({"dir": "up"})),
+        Key::ArrowDown => ("equation.move", json!({"dir": "down"})),
+        Key::Home => ("equation.move", json!({"dir": "home"})),
+        Key::End => ("equation.move", json!({"dir": "end"})),
+        Key::Tab => ("equation.move", json!({"dir": if m.shift { "prev" } else { "next" }})),
+        Key::Backspace => ("equation.backspace", json!({})),
+        Key::Delete => ("equation.delete", json!({})),
+        Key::Enter => ("equation.enter", json!({})),
+        Key::Escape => ("equation.exit", json!({})),
+        _ => return false,
+    };
+    let _ = app.run(id, params);
+    true
+}
+
+/// Whether releasing `key` with `modifiers` is the plain Paste shortcut (Mod+V or the Paste
+/// key) — not Mod+Shift+V (Paste Formatting) or Mod+Alt+V (Paste Special) — so a clipboard
+/// picture may be pasted on it (#45).
+fn is_paste_release(key: Key, modifiers: egui::Modifiers) -> bool {
+    (modifiers.command || key == Key::Paste) && !modifiers.alt && !modifiers.shift
+}
+
+/// Whether releasing `key` with `modifiers` is Mod+Alt+V (Paste Special).
+fn is_paste_special_release(key: Key, modifiers: egui::Modifiers) -> bool {
+    key == Key::V && modifiers.command && modifiers.alt && !modifiers.shift
+}
+
+/// Events for the focused canvas: text, editing keys, clipboard, IME. While keytips are showing
+/// every key belongs to them (letters pick badges, Escape cancels), so nothing here runs.
+pub fn canvas_events(app: &mut WordApp, ctx: &egui::Context) {
+    if app.ui.keytips != crate::keytips::Phase::Off {
+        return;
+    }
+    let events = ctx.input(|i| i.events.clone());
+    if app.session.view.read_mode {
+        // Read Mode is for navigation and selection, not typing into the document. The ribbon's
+        // Edit Document button or Escape returns to Print Layout before editing.
+        for e in &events {
+            match e {
+                egui::Event::Key { key: Key::Escape, pressed: true, .. } => {
+                    let _ = app.run("view.printLayout", json!({}));
+                    break;
+                }
+                egui::Event::Key { key: Key::PageDown | Key::ArrowRight, pressed: true, modifiers, .. } if modifiers.is_none() => {
+                    crate::canvas::turn_read_page(app, 1.0)
+                }
+                egui::Event::Key { key: Key::PageUp | Key::ArrowLeft, pressed: true, modifiers, .. } if modifiers.is_none() => {
+                    crate::canvas::turn_read_page(app, -1.0)
+                }
+                egui::Event::Copy => {
+                    let selected = app.session.selected_text();
+                    if !selected.is_empty() {
+                        ctx.copy_text(selected);
+                    }
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
+    let alt_codes = alt_codes_supported(ctx);
+    for e in events {
+        // An Alt shortcut (Alt+Shift+D, Alt+F7…) may also send its key's text; it isn't typed.
+        match &e {
+            egui::Event::Key { pressed: true, .. } => {
+                app.canvas.swallow_text = false;
+                app.canvas.alt_code_echo = None;
+            }
+            egui::Event::Text(_) if std::mem::take(&mut app.canvas.swallow_text) => continue,
+            egui::Event::Text(t) => {
+                if let Some(echo) = app.canvas.alt_code_echo.take()
+                    && alt_code_echoed(app, &echo, t)
+                {
+                    continue;
+                }
+            }
+            // Focus elsewhere (another window) ends an Alt code unfinished.
+            egui::Event::WindowFocused(false) => app.canvas.alt_code.clear(),
+            _ => {}
+        }
+        if alt_codes && app.session.math.is_none() && alt_code_event(app, &e) {
+            continue;
+        }
+        if let egui::Event::Paste(t) = &e {
+            app.canvas.pasted = true;
+            // Copied picture files arrive as their paths: insert the pictures (#45).
+            if app.session.math.is_none() && !ctx.input(|i| i.modifiers.alt) && crate::paste_picture::paste_named_files(app, t) {
+                continue;
+            }
+        }
+        // Desktop: Mod+V with no text on the clipboard sends no paste event, only the key's
+        // release; paste the clipboard's picture then (#45). A paste event before the release
+        // means it was text. (The web reads pasted pictures itself.)
+        if let egui::Event::Key { key: key @ (Key::V | Key::Paste), pressed: false, modifiers, .. } = &e {
+            let paste_keys = is_paste_release(*key, *modifiers);
+            let pasted = std::mem::take(&mut app.canvas.pasted);
+            if !pasted && paste_keys && app.session.math.is_none() && app.services.clipboard_picture.is_some() {
+                let _ = app.run("edit.paste", json!({}));
+            }
+            // Mod+Alt+V with no text on the clipboard: Paste Special still opens, listing what
+            // is there (a picture) or saying what it holds (#687, #833).
+            if !pasted && is_paste_special_release(*key, *modifiers) && app.session.math.is_none() && app.services.clipboard_picture.is_some() {
+                let _ = app.run("edit.pasteSpecial", json!({}));
+            }
+            continue;
+        }
+        // Editing an equation: text and editing keys go into it.
+        if app.session.math.is_some() {
+            match &e {
+                egui::Event::Text(t) => {
+                    let m = ctx.input(|i| i.modifiers);
+                    if !(m.command || t.is_empty() || (m.ctrl && !cfg!(target_os = "macos"))) && t.chars().all(|c| !c.is_control()) {
+                        let _ = app.run("equation.type", json!({"text": t}));
+                    }
+                    continue;
+                }
+                egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                    app.canvas.ime_preedit.clear();
+                    if !text.is_empty() {
+                        let _ = app.run("equation.type", json!({"text": text}));
+                    }
+                    continue;
+                }
+                egui::Event::Paste(t) => {
+                    let _ = app.run("equation.type", json!({"text": t}));
+                    continue;
+                }
+                egui::Event::Key { key, pressed: true, modifiers, .. } if equation_key(app, *key, *modifiers) => continue,
+                _ => {}
+            }
+        }
+        match e {
+            egui::Event::Text(t) => {
+                let m = ctx.input(|i| i.modifiers);
+                if m.command || (m.ctrl && !cfg!(target_os = "macos")) {
+                    continue;
+                }
+                if t.chars().all(|c| !c.is_control()) && !t.is_empty() {
+                    // Typing with a text box selected types into it.
+                    crate::objects::enter_text_box(app);
+                    let _ = app.run("text.insert", json!({"text": t}));
+                }
+            }
+            egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => app.canvas.ime_preedit = text,
+            egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                app.canvas.ime_preedit.clear();
+                if !text.is_empty() {
+                    // Typing with a shape or text box selected types into it.
+                    crate::objects::enter_text_box(app);
+                    let _ = app.run("text.insert", json!({"text": text}));
+                }
+            }
+            egui::Event::Paste(t) => {
+                // Mod+Alt+V arrives as a paste too (the shell reads the clipboard): Paste Special.
+                let m = ctx.input(|i| i.modifiers);
+                let id = match (m.alt, m.shift) {
+                    (true, true) => "edit.pasteText",
+                    (true, false) => "edit.pasteSpecial",
+                    _ => "edit.paste",
+                };
+                let _ = app.run(id, json!({"text": t}));
+            }
+            egui::Event::Copy | egui::Event::Cut => {
+                let id = if matches!(e, egui::Event::Cut) { "edit.cut" } else { "edit.copy" };
+                // `run` puts the copied text on the system clipboard itself.
+                let _ = app.run(id, json!({}));
+            }
+            egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                if key == Key::Escape && app.session.painter.is_some() {
+                    app.session.painter = None;
+                    continue;
+                }
+                // The lasso selection and Ink Replay take Delete and Escape first.
+                if crate::ink::key(app, key) {
+                    continue;
+                }
+                // Escape puts the pen or eraser down (back to selecting).
+                if key == Key::Escape && app.session.view.draw.mode != wordcraft_engine::cmd::draw::DrawMode::Select {
+                    app.canvas.ink = None;
+                    let _ = app.run("draw.select", json!({}));
+                    continue;
+                }
+                if key == Key::Escape && crate::table_pen::stop(app) {
+                    continue;
+                }
+                // File › Options › Advanced: the Insert key switches overtype only when asked to.
+                if key == Key::Insert && modifiers.is_none() {
+                    if app.session.prefs.insert_key_overtype {
+                        let _ = app.run("text.overtype", json!({}));
+                    }
+                    continue;
+                }
+                if crate::objects::key(app, key, modifiers) {
+                    continue;
+                }
+                // Shift+F10, Windows' keyboard way to the context menu (#821).
+                if is_context_menu_key(key, modifiers) {
+                    app.canvas.context_menu_from_keys = true;
+                    continue;
+                }
+                // Escape in a text box (or WordArt) selects the box itself, so Delete then removes
+                // it (#1538). The anchor position is just after the box's object character.
+                if key == Key::Escape
+                    && crate::canvas::in_text_box(app)
+                    && let wordcraft_doc::StoryRef::Part(id) = app.session.sel.focus.story
+                    && let Some(end) = app.session.doc.text_box_anchor(id)
+                    && let Some(off) = end.off.checked_sub(wordcraft_doc::para::OBJ.len_utf8())
+                {
+                    let start = wordcraft_doc::Pos { off, ..end.clone() };
+                    let _ = app.run("select.range", json!({"anchor": start, "focus": end}));
+                    continue;
+                }
+                if key == Key::Escape && matches!(app.session.sel.focus.story, wordcraft_doc::StoryRef::Part(_)) && app.session.sel.is_collapsed() {
+                    let _ = app.run("insert.closeHeader", json!({}));
+                    continue;
+                }
+                if is_shift_delete(key, modifiers) {
+                    if !app.session.sel.is_collapsed()
+                        && let Ok(r) = app.run("edit.cut", json!({}))
+                    {
+                        crate::system_clipboard::put_result(app, ctx, &r);
+                    }
+                    continue;
+                }
+                if leave_full_screen(app, key, modifiers, true) {
+                    continue;
+                }
+                app.canvas.swallow_text = dispatch(app, key, modifiers) && modifiers.alt;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Escape leaves full screen (#980) once nothing nearer took it: a pen, a text box, a header, a
+/// dialog, a menu or a popup, a drag on the page, and in the document (`canvas`) a selection,
+/// which Escape collapses first (`select.collapse`), as in a normal window.
+fn leave_full_screen(app: &mut WordApp, key: Key, m: Modifiers, canvas: bool) -> bool {
+    if key != Key::Escape || !m.is_none() || !app.session.view.full_screen || !app.escape_free {
+        return false;
+    }
+    let c = &app.canvas;
+    if c.obj_drag.is_some() || c.table_resize.is_some() || c.table_drag.is_some() || c.link_from.is_some() {
+        return false;
+    }
+    if canvas && !app.session.sel.is_collapsed() {
+        return false;
+    }
+    let _ = app.run("view.fullScreen", json!({"value": false}));
+    true
+}
+
+/// Alt+numpad character codes are a Windows convention; on macOS Option+digit types its own
+/// characters (¡ ™ £…), so they're off there (also in a browser on a Mac).
+fn alt_codes_supported(ctx: &egui::Context) -> bool {
+    !cfg!(target_os = "macos") && ctx.os() != egui::os::OperatingSystem::Mac
+}
+
+/// The digit a key types for an Alt code.
+///
+/// Word counts only numeric-keypad digits. egui 0.36 reports keypad and top-row digits alike
+/// (`Key::Num0`…`Num9`, with the same `physical_key`), and eframe passes no winit key location
+/// on, so the top-row digits compose codes too (they type nothing else with Alt alone; Ctrl+Alt+1
+/// and keytip digits are untouched).
+fn alt_code_digit(key: Key) -> Option<char> {
+    let n = match key {
+        Key::Num0 => 0,
+        Key::Num1 => 1,
+        Key::Num2 => 2,
+        Key::Num3 => 3,
+        Key::Num4 => 4,
+        Key::Num5 => 5,
+        Key::Num6 => 6,
+        Key::Num7 => 7,
+        Key::Num8 => 8,
+        Key::Num9 => 9,
+        _ => return None,
+    };
+    char::from_digit(n, 10)
+}
+
+/// Alt is the only modifier held: the one an Alt code's digits are typed with.
+fn alt_only(m: &Modifiers) -> bool {
+    m.alt && !m.ctrl && !m.shift && !m.command && !m.mac_cmd
+}
+
+/// Alt+numpad entry (#961): digits typed with Alt alone held collect; releasing Alt types the
+/// character their code names (`text.typeCode`: 0233 → é, 233 → Θ in code page 437). Returns
+/// whether the event was part of it (and isn't handled otherwise).
+fn alt_code_event(app: &mut WordApp, e: &egui::Event) -> bool {
+    match e {
+        egui::Event::Key { key, pressed: true, repeat, modifiers, .. } if alt_only(modifiers) => match alt_code_digit(*key) {
+            // A held digit's auto-repeat adds nothing (as on Windows).
+            Some(_) if *repeat => {
+                app.canvas.swallow_text = true;
+                true
+            }
+            Some(d) => {
+                // Codes beyond seven digits name nothing; stop collecting rather than grow.
+                if app.canvas.alt_code.len() < 8 {
+                    app.canvas.alt_code.push(d);
+                }
+                // The digit's text (Linux sends it even with Alt held) isn't typed.
+                app.canvas.swallow_text = true;
+                true
+            }
+            None => {
+                app.canvas.alt_code.clear();
+                false
+            }
+        },
+        egui::Event::Key { key: Key::AltLeft | Key::AltRight, pressed: false, .. } => {
+            finish_alt_code(app);
+            false
+        }
+        egui::Event::ModifiersChanged(m) if !m.alt => {
+            finish_alt_code(app);
+            false
+        }
+        egui::Event::Key { pressed: true, .. } => {
+            // Another key with Ctrl/Shift held (or without Alt) ends the entry unfinished.
+            app.canvas.alt_code.clear();
+            false
+        }
+        _ => false,
+    }
+}
+
+/// What an Alt code typed, for the platform's own composed character that may follow.
+#[derive(Clone, Debug)]
+pub(crate) struct AltCodeEcho {
+    /// The character typed.
+    typed: String,
+    /// The system composes Alt codes itself (Windows): whatever it sends is the code's character.
+    system_composes: bool,
+    /// The code named a byte of the system's code pages (1–255), so the system's character wins
+    /// over ours: it knows the code pages (DBCS ones too) better than our locale guess.
+    byte_code: bool,
+}
+
+/// Alt released: type the collected code's character, if any.
+fn finish_alt_code(app: &mut WordApp) {
+    let code = std::mem::take(&mut app.canvas.alt_code);
+    if code.is_empty() {
+        return;
+    }
+    crate::objects::enter_text_box(app);
+    let system_composes = cfg!(target_os = "windows");
+    let mut params = json!({"code": code});
+    if system_composes {
+        // Windows: the code pages of the system locale (Polish 1250/852, Russian 1251/866…).
+        let (ansi, oem) = wordcraft_engine::cmd::text::system_code_pages();
+        params = json!({"code": code, "ansi": ansi, "oem": oem});
+        // The system's composed character comes as text after the digits' swallowed text.
+        app.canvas.swallow_text = false;
+    }
+    if let Ok(r) = app.run("text.typeCode", params) {
+        let byte_code = code.trim_start_matches('0').parse::<u32>().is_ok_and(|v| v <= 255);
+        app.canvas.alt_code_echo = r.get("char").and_then(Value::as_str).map(|c| AltCodeEcho { typed: c.to_string(), system_composes, byte_code });
+    }
+}
+
+/// Text arriving right after an Alt code typed `echo` (no key pressed between): whether it was
+/// the platform's composed character and is handled. The same character isn't typed twice. On
+/// Windows the text is always the composed character: for a code up to 255 it replaces ours (the
+/// system knows its code pages), above 255 ours stays (Windows reduces it to a byte; Word types
+/// the Unicode character).
+fn alt_code_echoed(app: &mut WordApp, echo: &AltCodeEcho, text: &str) -> bool {
+    if echo.typed == text {
+        return true;
+    }
+    if !echo.system_composes {
+        return false;
+    }
+    if echo.byte_code && text.chars().count() == 1 {
+        let s = &app.session;
+        let f = s.sel.focus.clone();
+        let start = f.off.checked_sub(echo.typed.len());
+        let ours =
+            start.filter(|_| s.sel.is_collapsed()).filter(|st| s.doc.para_at(&f).and_then(|p| p.text.get(*st..f.off)) == Some(echo.typed.as_str()));
+        if let Some(start) = ours {
+            app.session.sel = wordcraft_engine::Selection { anchor: wordcraft_doc::Pos { off: start, ..f.clone() }, focus: f };
+            let _ = app.run("text.insert", json!({"text": text}));
+        }
+    }
+    true
+}
+
+/// Whether a key runs its shortcut with the canvas unfocused (after a ribbon click, say): Mod and
+/// Alt shortcuts (Alt+Q reaches Search from anywhere, as in Word, #819) and the function keys.
+fn is_global_shortcut(key: Key, m: Modifiers) -> bool {
+    m.command || m.alt || is_function_key(key)
+}
+
+/// Command shortcuts when the canvas isn't focused but no text field is either.
+pub fn global_shortcuts(app: &mut WordApp, ctx: &egui::Context) {
+    // Customize Keyboard records the keys pressed; they never run commands meanwhile.
+    if app.canvas.focused || ctx.egui_wants_keyboard_input() || matches!(app.dialog, Some(crate::dialogs::Dialog::CustomizeKeyboard { .. })) {
+        return;
+    }
+    let events = ctx.input(|i| i.events.clone());
+    // A Mod+key press this frame, which runs its command itself (below).
+    // (On the web plain Ctrl/⌘ + C, X, V run nothing themselves: the events do, [`browser_clipboard_key`].)
+    let pressed = |k: Key| {
+        events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k && modifiers.command && !browser_clipboard_key(app, k, *modifiers)))
+    };
+    let (copy_key, cut_key, paste_key) = (pressed(Key::C), pressed(Key::X), pressed(Key::V));
+    for e in events.iter().cloned() {
+        match e {
+            egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                if leave_full_screen(app, key, modifiers, false) {
+                    continue;
+                }
+                if is_global_shortcut(key, modifiers) {
+                    dispatch(app, key, modifiers);
+                }
+            }
+            // The macOS Edit menu takes ⌘C, ⌘X and ⌘V and hands over only the clipboard event, no
+            // key press (owner, 2026-11-17: after a click on the ribbon or a pane they did
+            // nothing). Where the key press came too, it ran the command already.
+            egui::Event::Copy if !copy_key => {
+                let _ = app.run("edit.copy", json!({}));
+            }
+            egui::Event::Cut if !cut_key => {
+                let _ = app.run("edit.cut", json!({}));
+            }
+            egui::Event::Paste(t) if !paste_key => {
+                let m = ctx.input(|i| i.modifiers);
+                let id = match (m.alt, m.shift) {
+                    (true, true) => "edit.pasteText",
+                    (true, false) => "edit.pasteSpecial",
+                    _ => "edit.paste",
+                };
+                let _ = app.run(id, json!({"text": t}));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Web (owner, 2026-11-17): the app's Cmd shortcuts are taken from the browser (⌘D is Font,
+    /// not a bookmark; ⌘L aligns left, not the address bar), but Cut, Copy and Paste stay the
+    /// browser's so its clipboard events arrive, and keys the app doesn't use stay the browser's.
+    #[test]
+    fn the_apps_shortcuts_are_taken_from_the_browser() {
+        let s = wordcraft_engine::Session::new(wordcraft_doc::Document::new());
+        let cmd = |shift, alt| Modifiers { mac_cmd: true, command: true, shift, alt, ..Default::default() };
+        let takes = |key, m| takes_key_from_browser(&s.registry, &s.keymap, key, m);
+        for key in [Key::B, Key::D, Key::L, Key::E, Key::J, Key::F, Key::Z, Key::Y, Key::A, Key::OpenBracket, Key::Equals] {
+            assert!(takes(key, cmd(false, false)), "⌘{key:?} is the app's");
+        }
+        assert!(takes(Key::C, cmd(true, false)), "⌘⇧C copies formatting");
+        for key in [Key::C, Key::X, Key::V] {
+            assert!(!takes(key, cmd(false, false)), "⌘{key:?} stays the browser's, for its clipboard event");
+        }
+        assert!(!takes(Key::V, cmd(false, true)), "⌘⌥V too");
+        assert!(!takes(Key::Q, cmd(true, false)), "a key the app doesn't use");
+        assert!(!takes(Key::D, Modifiers::NONE), "no Cmd: typing");
+        // A key the person bound themselves counts too.
+        let mut keymap = s.keymap.clone();
+        assert!(!takes_key_from_browser(&s.registry, &keymap, Key::Q, cmd(true, false)));
+        keymap.assign(&s.registry, "format.bold", "Mod+Shift+Q").unwrap();
+        assert!(takes_key_from_browser(&s.registry, &keymap, Key::Q, cmd(true, false)));
+    }
+
+    /// macOS desktop (owner, 2026-11-17): the Edit menu takes ⌘C, ⌘X and ⌘V and hands the app only
+    /// the clipboard event, no key press. After a click elsewhere (the ribbon, a pane) the page
+    /// hasn't the keyboard, and these did nothing. They copy, cut and paste the document now, once
+    /// each, also where the key press arrives too (Windows, Linux, the web).
+    #[test]
+    fn menu_clipboard_events_reach_the_document_without_the_keyboard() {
+        use egui::{Event, OutputCommand};
+        let a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Hello copy world")), crate::Services::default());
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        // As a click on the ribbon or a pane leaves it: the page without the keyboard.
+        let unfocus = |h: &mut egui_kittest::Harness<WordApp>| {
+            h.ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            h.state_mut().canvas.focused = false;
+            h.state_mut().canvas.want_focus = false;
+            h.step();
+            assert!(!h.state().canvas.focused, "the page lost the keyboard");
+        };
+        let copied = |h: &egui_kittest::Harness<WordApp>| -> Vec<String> {
+            h.output()
+                .platform_output
+                .commands
+                .iter()
+                .filter_map(|c| if let OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None })
+                .collect()
+        };
+        let body = |h: &egui_kittest::Harness<WordApp>| h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body);
+        h.state_mut().run("select.all", json!({})).unwrap();
+        unfocus(&mut h);
+        h.event(Event::Copy);
+        h.step();
+        assert_eq!(copied(&h), ["Hello copy world"], "the menu's ⌘C copies");
+        // With the key press too (Windows, Linux, the web): still one copy.
+        unfocus(&mut h);
+        let cmd = Modifiers { mac_cmd: true, command: true, ..Default::default() };
+        h.event(Event::Key { key: Key::C, physical_key: Some(Key::C), pressed: true, repeat: false, modifiers: cmd });
+        h.event(Event::Copy);
+        h.step();
+        assert_eq!(copied(&h).len(), 1, "one copy: {:?}", copied(&h));
+        // ⌘V: the menu's paste, after the end of the text: pasted once.
+        h.state_mut().run("caret.docEnd", json!({})).unwrap();
+        unfocus(&mut h);
+        h.event(Event::Paste(" again".into()));
+        h.event(Event::Key { key: Key::V, physical_key: Some(Key::V), pressed: false, repeat: false, modifiers: cmd });
+        h.step();
+        assert!(body(&h).contains("Hello copy world again") && !body(&h).contains("again again"), "{:?}", body(&h));
+        // ⌘X: cut.
+        h.state_mut().run("select.all", json!({})).unwrap();
+        unfocus(&mut h);
+        h.event(Event::Cut);
+        h.step();
+        assert!(body(&h).trim().is_empty(), "cut: {:?}", body(&h));
+    }
+
+    /// Web (owner, 2026-12-02): ⌘V pasted twice now and then. The browser's paste event pastes;
+    /// the key press read the clipboard again on its own, and pasted too when that read came back
+    /// before the first paste moved the caret.
+    #[test]
+    fn a_web_paste_key_pastes_once() {
+        use egui::Event;
+        let services = crate::Services {
+            read_clipboard_async: Some(Box::new(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(Ok(json!({"text": "x"})));
+                rx
+            })),
+            ..Default::default()
+        };
+        let a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("ab")), services);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        let body = |h: &egui_kittest::Harness<WordApp>| h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body);
+        let cmd = Modifiers { mac_cmd: true, command: true, ..Default::default() };
+        for focused in [true, false] {
+            h.state_mut().run("caret.docEnd", json!({})).unwrap();
+            h.state_mut().canvas.want_focus = focused;
+            h.run_steps(2);
+            let before = body(&h).trim_end().to_string();
+            h.event(Event::Key { key: Key::V, physical_key: Some(Key::V), pressed: true, repeat: false, modifiers: cmd });
+            h.event(Event::Paste("x".into()));
+            h.run_steps(3);
+            assert_eq!(body(&h).trim_end(), format!("{before}x"), "focused: {focused}");
+            assert!(h.state().pending_clipboard.is_none());
+        }
+    }
+
+    #[test]
+    fn shift_backspace_still_erases() {
+        assert_eq!(shift_variant_params("text.backspace"), Some(json!({})));
+        assert_eq!(shift_variant_params("caret.left"), Some(json!({"extend": true})));
+        assert_eq!(shift_variant_params("text.delete"), None);
+    }
+
+    #[test]
+    fn alt_q_opens_command_search() {
+        let m = |alt, shift, command| egui::Modifiers { alt, shift, command, ..Default::default() };
+        let tell_me = Some(("ui.dialog", json!({"name": "commands"})));
+        if cfg!(target_os = "macos") {
+            assert_eq!(ui_shortcut(Key::Q, m(true, false, false)), None, "Option+Q types a character");
+        } else {
+            assert_eq!(ui_shortcut(Key::Q, m(true, false, false)), tell_me);
+        }
+        assert_eq!(ui_shortcut(Key::Q, m(true, true, false)), None, "Alt+Shift+Q");
+        assert_eq!(ui_shortcut(Key::Q, m(true, false, true)), None, "Mod+Alt+Q");
+        assert_eq!(ui_shortcut(Key::Q, m(false, false, false)), None, "a plain Q");
+        assert_eq!(ui_shortcut(Key::W, m(true, false, false)), None);
+    }
+
+    #[test]
+    fn cmd_option_r_collapses_the_ribbon_on_macos() {
+        let m = |mac_cmd, alt, shift| egui::Modifiers { mac_cmd, command: mac_cmd, alt, shift, ..Default::default() };
+        let collapse = Some(("ui.collapseRibbon", json!({})));
+        assert_eq!(ui_shortcut(Key::R, m(true, true, false)), if cfg!(target_os = "macos") { collapse } else { None });
+        assert_eq!(ui_shortcut(Key::R, m(true, false, false)), None, "Mod+R aligns right");
+        assert_eq!(ui_shortcut(Key::R, m(false, true, false)), None, "Option+R types a character");
+        assert_eq!(ui_shortcut(Key::R, m(true, true, true)), None, "Mod+Alt+Shift+R");
+    }
+
+    #[test]
+    fn only_plain_paste_releases_paste_a_clipboard_picture() {
+        let m = |command, shift, alt| egui::Modifiers { command, shift, alt, ..Default::default() };
+        assert!(is_paste_release(Key::V, m(true, false, false)), "Mod+V");
+        assert!(is_paste_release(Key::Paste, m(false, false, false)), "the Paste key");
+        assert!(!is_paste_release(Key::V, m(true, true, false)), "Mod+Shift+V is Paste Formatting");
+        assert!(!is_paste_release(Key::V, m(true, false, true)), "Mod+Alt+V is Paste Special");
+        assert!(!is_paste_release(Key::V, m(false, false, false)), "a plain V");
+        assert!(is_paste_special_release(Key::V, m(true, false, true)), "Mod+Alt+V opens Paste Special");
+        assert!(!is_paste_special_release(Key::V, m(true, true, true)) && !is_paste_special_release(Key::V, m(true, false, false)));
+    }
+
+    #[test]
+    fn shift_delete_is_only_shift_and_delete() {
+        let m = |shift, ctrl, alt| egui::Modifiers { shift, ctrl, command: ctrl, alt, ..Default::default() };
+        assert!(is_shift_delete(Key::Delete, m(true, false, false)));
+        assert!(!is_shift_delete(Key::Delete, m(false, false, false)), "Delete alone erases");
+        assert!(!is_shift_delete(Key::Delete, m(true, true, false)), "Ctrl+Shift+Delete");
+        assert!(!is_shift_delete(Key::Delete, m(true, false, true)), "Alt+Shift+Delete");
+        assert!(!is_shift_delete(Key::Backspace, m(true, false, false)), "Shift+Backspace erases (#707)");
+    }
+
+    #[test]
+    fn shift_f10_is_the_context_menu_key() {
+        let m = |shift, ctrl, alt| egui::Modifiers { shift, ctrl, command: ctrl, alt, ..Default::default() };
+        assert!(is_context_menu_key(Key::F10, m(true, false, false)));
+        assert!(!is_context_menu_key(Key::F10, m(false, false, false)), "F10 alone shows keytips");
+        assert!(!is_context_menu_key(Key::F10, m(true, true, false)), "Ctrl+Shift+F10");
+        assert!(!is_context_menu_key(Key::F9, m(true, false, false)), "Shift+F9 is a field key");
+    }
+
+    #[test]
+    fn alt_shortcuts_work_without_the_canvas_focused() {
+        let m = |command, alt, shift| egui::Modifiers { command, alt, shift, ..Default::default() };
+        assert!(is_global_shortcut(Key::Q, m(false, true, false)), "Alt+Q (#819)");
+        assert!(is_global_shortcut(Key::D, m(false, true, true)), "Alt+Shift+D");
+        assert!(is_global_shortcut(Key::B, m(true, false, false)), "Mod+B");
+        assert!(is_global_shortcut(Key::F7, m(false, false, false)), "F7");
+        assert!(!is_global_shortcut(Key::Q, m(false, false, false)), "a plain letter is typing");
+        assert!(!is_global_shortcut(Key::Q, m(false, false, true)), "Shift+letter is typing");
+    }
+
+    /// Alt held, keypad 0 2 3 3, Alt released: é is typed, the digits aren't, and keytips stay
+    /// off (#961). Linux sends each digit's text too; Windows may send the composed character.
+    #[test]
+    fn alt_numpad_code_types_its_character_without_keytips() {
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        let doc_text = |a: &WordApp| a.session.doc.plain_text(wordcraft_doc::StoryRef::Body);
+        let ctx = egui::Context::default();
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+        let alt = Modifiers { alt: true, ..Default::default() };
+        let key = |key, pressed, modifiers| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers };
+        let frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                crate::keytips::logic(a, ui.ctx());
+                canvas_events(a, ui.ctx());
+            })
+            .drop_without_applying_deltas();
+        };
+        frame(&mut a, vec![egui::Event::ModifiersChanged(alt), key(Key::AltLeft, true, alt)]);
+        for (k, t) in [(Key::Num0, "0"), (Key::Num2, "2"), (Key::Num3, "3"), (Key::Num3, "3")] {
+            frame(&mut a, vec![key(k, true, alt), egui::Event::Text(t.into()), key(k, false, alt)]);
+        }
+        assert_eq!(doc_text(&a).trim_end(), "", "nothing typed while Alt is held");
+        frame(&mut a, vec![key(Key::AltLeft, false, alt), egui::Event::ModifiersChanged(Modifiers::NONE)]);
+        assert_eq!(doc_text(&a).trim_end(), "é");
+        assert_eq!(a.ui.keytips, crate::keytips::Phase::Off, "an Alt code doesn't open keytips");
+        // The platform's own composed character isn't typed twice; the next typing is.
+        frame(&mut a, vec![egui::Event::Text("é".into())]);
+        frame(&mut a, vec![key(Key::E, true, Modifiers::NONE), egui::Event::Text("é".into())]);
+        assert_eq!(doc_text(&a).trim_end(), "éé");
+        // Without the leading zero: the system locale's OEM code page (233 is Θ in 437, Ú in 850).
+        frame(&mut a, vec![egui::Event::ModifiersChanged(alt), key(Key::AltLeft, true, alt)]);
+        for k in [Key::Num2, Key::Num3, Key::Num3] {
+            frame(&mut a, vec![key(k, true, alt), key(k, false, alt)]);
+        }
+        frame(&mut a, vec![key(Key::AltLeft, false, alt), egui::Event::ModifiersChanged(Modifiers::NONE)]);
+        let pages = wordcraft_engine::cmd::text::system_code_pages();
+        let oem = wordcraft_engine::cmd::text::alt_code_char(
+            "233",
+            1252,
+            if cfg!(target_os = "windows") { pages.1 } else { wordcraft_engine::cmd::text::system_oem_code_page() },
+        );
+        assert_eq!(doc_text(&a).trim_end(), format!("éé{}", oem.unwrap_or('?')));
+        // A bare Alt tap still opens keytips.
+        frame(&mut a, vec![egui::Event::ModifiersChanged(alt), key(Key::AltLeft, true, alt)]);
+        frame(&mut a, vec![key(Key::AltLeft, false, alt), egui::Event::ModifiersChanged(Modifiers::NONE)]);
+        assert_eq!(a.ui.keytips, crate::keytips::Phase::Tabs);
+    }
+
+    fn alt_frame_app() -> (egui::Context, WordApp) {
+        let a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+        (egui::Context::default(), a)
+    }
+
+    fn alt_frame(ctx: &egui::Context, a: &mut WordApp, events: Vec<egui::Event>) {
+        ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| canvas_events(a, ui.ctx())).drop_without_applying_deltas();
+    }
+
+    fn alt_key(key: Key, pressed: bool, repeat: bool) -> egui::Event {
+        egui::Event::Key { key, physical_key: Some(key), pressed, repeat, modifiers: Modifiers { alt: true, ..Default::default() } }
+    }
+
+    /// Holding a digit with Alt adds it once: its auto-repeat presses don't (#961).
+    #[test]
+    fn alt_code_ignores_auto_repeat() {
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        let (ctx, mut a) = alt_frame_app();
+        alt_frame(&ctx, &mut a, vec![alt_key(Key::Num6, true, false), alt_key(Key::Num6, true, true), alt_key(Key::Num6, true, true)]);
+        alt_frame(&ctx, &mut a, vec![alt_key(Key::Num5, true, false)]);
+        assert_eq!(a.canvas.alt_code, "65");
+        alt_frame(&ctx, &mut a, vec![egui::Event::ModifiersChanged(Modifiers::NONE)]);
+        assert_eq!(a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).trim_end(), "A");
+    }
+
+    /// Switching to another window mid-code drops the digits: releasing Alt later types nothing.
+    #[test]
+    fn alt_code_is_dropped_when_the_window_loses_focus() {
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        let (ctx, mut a) = alt_frame_app();
+        alt_frame(&ctx, &mut a, vec![alt_key(Key::Num6, true, false), alt_key(Key::Num5, true, false)]);
+        alt_frame(&ctx, &mut a, vec![egui::Event::WindowFocused(false)]);
+        assert_eq!(a.canvas.alt_code, "");
+        alt_frame(&ctx, &mut a, vec![egui::Event::WindowFocused(true), egui::Event::ModifiersChanged(Modifiers::NONE)]);
+        assert_eq!(a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).trim_end(), "");
+    }
+
+    /// Windows composes Alt codes with the system's code pages: for a code up to 255 its
+    /// character replaces ours (Polish Alt+0185 is ą, not ¹); above 255 Windows reduces the code
+    /// to a byte, so ours stays and its text isn't typed (#961).
+    #[test]
+    fn system_composed_alt_code_character_wins_up_to_255() {
+        let (ctx, mut a) = alt_frame_app();
+        let text = |a: &WordApp| a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).trim_end().to_string();
+        let _ = a.run("text.typeCode", json!({"code": "0185", "ansi": 1252}));
+        a.canvas.alt_code_echo = Some(AltCodeEcho { typed: "¹".into(), system_composes: true, byte_code: true });
+        alt_frame(&ctx, &mut a, vec![egui::Event::Text("ą".into())]);
+        assert_eq!(text(&a), "ą");
+        let _ = a.run("text.typeCode", json!({"code": "8364"}));
+        a.canvas.alt_code_echo = Some(AltCodeEcho { typed: "€".into(), system_composes: true, byte_code: false });
+        alt_frame(&ctx, &mut a, vec![egui::Event::Text("|".into())]);
+        assert_eq!(text(&a), "ą€");
+        // Elsewhere a different text after the code is ordinary typing.
+        a.canvas.alt_code_echo = Some(AltCodeEcho { typed: "€".into(), system_composes: false, byte_code: false });
+        alt_frame(&ctx, &mut a, vec![egui::Event::Text("x".into())]);
+        assert_eq!(text(&a), "ą€x");
+    }
+
+    /// The Find dialog's Find what box, after the frames that open the dialog and focus the box.
+    fn find_box_harness() -> egui_kittest::Harness<'static, WordApp> {
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+        a.dialog = crate::dialogs::Dialog::open("find", &mut a);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        h
+    }
+
+    /// What the Find dialog's Find what box holds.
+    fn find_box(h: &egui_kittest::Harness<'static, WordApp>) -> String {
+        match &h.state().dialog {
+            Some(crate::dialogs::Dialog::Find { query, .. }) => query.clone(),
+            _ => panic!("the Find dialog is open"),
+        }
+    }
+
+    /// One frame: Alt held, `digits` pressed and released (with their text, as Linux sends it, when
+    /// `digit_text`), Alt let go; then `after`, which a platform may send once Alt is up.
+    fn alt_code_frame(h: &mut egui_kittest::Harness<'static, WordApp>, digits: &str, digit_text: bool, after: &[&str]) {
+        let alt = Modifiers { alt: true, ..Default::default() };
+        let key = |key, pressed, modifiers| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers };
+        h.event(egui::Event::ModifiersChanged(alt));
+        h.event(key(Key::AltLeft, true, alt));
+        for d in digits.chars() {
+            let k = Key::from_name(&d.to_string()).expect("a digit key");
+            h.event(key(k, true, alt));
+            if digit_text {
+                h.event(egui::Event::Text(d.to_string()));
+            }
+            h.event(key(k, false, alt));
+        }
+        h.event(key(Key::AltLeft, false, alt));
+        h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+        for t in after {
+            h.event(egui::Event::Text((*t).to_string()));
+        }
+        h.step();
+    }
+
+    /// #4403: an Alt code typed in a text box (here Find what) types its character there, as on the
+    /// page. Before, the box got the digits (Linux sends their text with Alt held), or on Windows only
+    /// what the system composes, a byte for a code above 255. The page's text is left alone.
+    #[test]
+    fn alt_code_types_its_character_in_a_text_box() {
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        // The code pages the page's Alt codes use (`text.typeCode`).
+        let (ansi, oem) = if cfg!(target_os = "windows") {
+            wordcraft_engine::cmd::text::system_code_pages()
+        } else {
+            (1252, wordcraft_engine::cmd::text::system_oem_code_page())
+        };
+        let ch = |code| wordcraft_engine::cmd::text::alt_code_char(code, ansi, oem).expect("a character code").to_string();
+        let mut h = find_box_harness();
+        assert_eq!(find_box(&h), "");
+        // Linux: each digit's text arrives too; none of it is typed.
+        alt_code_frame(&mut h, "0233", true, &[]);
+        let mut want = ch("0233");
+        assert_eq!(find_box(&h), want);
+        // Above 255 the code is the Unicode character's (Word's €), and a platform's echo of the
+        // same character isn't typed twice.
+        alt_code_frame(&mut h, "8364", false, &["\u{20AC}"]);
+        want.push('\u{20AC}');
+        assert_eq!(find_box(&h), want);
+        // Windows composes a code itself: up to 255 its character replaces ours (it knows the code
+        // pages), above that ours stays (it reduces the code to a byte). Elsewhere text after the
+        // release is typed as it comes.
+        alt_code_frame(&mut h, "0199", false, &["\u{1E9E}"]);
+        alt_code_frame(&mut h, "9731", false, &["X"]);
+        if cfg!(target_os = "windows") {
+            want.push_str("\u{1E9E}\u{2603}");
+        } else {
+            want.push_str(&format!("{}\u{1E9E}\u{2603}X", ch("0199")));
+        }
+        assert_eq!(find_box(&h), want);
+        // A code we name no character for (past Unicode here; a double-byte lead byte on Windows)
+        // types nothing of ours, and the character the system composes for it is typed, not taken
+        // for a digit's text. Windows sends no digit text; Linux does.
+        assert_eq!(wordcraft_engine::cmd::text::alt_code_char("1114112", ansi, oem), None);
+        alt_code_frame(&mut h, "1114112", !cfg!(target_os = "windows"), &["Y"]);
+        want.push('Y');
+        assert_eq!(find_box(&h), want);
+        // Digits without Alt type themselves; a bare Alt tap types nothing and opens no keytips.
+        h.event(egui::Event::Key { key: Key::Num5, physical_key: Some(Key::Num5), pressed: true, repeat: false, modifiers: Modifiers::NONE });
+        h.event(egui::Event::Text("5".into()));
+        h.step();
+        alt_code_frame(&mut h, "", false, &[]);
+        want.push('5');
+        assert_eq!(find_box(&h), want);
+        assert_eq!(h.state().ui.keytips, crate::keytips::Phase::Off);
+        assert_eq!(h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body).trim_end(), "", "the page typed nothing");
+    }
+}
+
+/// Alt+numpad entry in the focused text box (Find what, a dialog's fields, the ribbon's boxes);
+/// the page has its own ([`alt_code_event`]). From WordCraft #4403.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FieldAltCode {
+    /// The digits typed while Alt is held.
+    code: String,
+    /// The last digit's own text (Linux sends it with Alt held) isn't typed.
+    swallow_text: bool,
+    /// What the last code typed, for the platform's own composed character that may follow.
+    echo: Option<AltCodeEcho>,
+}
+
+/// The character an Alt code names in the code pages the page uses for it: the system locale's
+/// on Windows, else `text.typeCode`'s defaults (Windows-1252 and the locale's OEM page).
+fn field_code_char(code: &str) -> Option<char> {
+    use wordcraft_engine::cmd::text::{alt_code_char, system_code_pages, system_oem_code_page};
+    let (ansi, oem) = if cfg!(target_os = "windows") { system_code_pages() } else { (1252, system_oem_code_page()) };
+    alt_code_char(code, ansi, oem)
+}
+
+/// Whether `e` lets go of Alt: its key's release, or modifiers without it.
+fn alt_released(e: &egui::Event) -> bool {
+    match e {
+        egui::Event::Key { key: Key::AltLeft | Key::AltRight, pressed: false, .. } => true,
+        egui::Event::ModifiersChanged(m) => !m.alt,
+        _ => false,
+    }
+}
+
+/// Alt codes in the focused text box, as on the page (#4403). Rewrites this frame's input before
+/// the box reads it: the digits typed with Alt held type nothing (Linux sends their text), and
+/// letting go of Alt types the code's character. A platform that composes the code itself
+/// (Windows) sends its character after that: the same character isn't typed twice, and for a
+/// code up to 255 the system's character replaces ours, as on the page ([`alt_code_echoed`]).
+pub(crate) fn field_alt_codes(app: &mut WordApp, ctx: &egui::Context) {
+    if !alt_codes_supported(ctx) || app.canvas.focused || !ctx.text_edit_focused() {
+        app.canvas.field_alt_code = FieldAltCode::default();
+        return;
+    }
+    let st = &mut app.canvas.field_alt_code;
+    let events = ctx.input(|i| i.events.clone());
+    let mut out = Vec::with_capacity(events.len() + 1);
+    let mut changed = false;
+    for e in events {
+        match &e {
+            egui::Event::Key { key, pressed: true, repeat, modifiers, .. } => {
+                st.swallow_text = false;
+                st.echo = None;
+                match alt_code_digit(*key).filter(|_| alt_only(modifiers)) {
+                    Some(d) => {
+                        // A held digit's auto-repeat adds nothing; past seven digits a code
+                        // names nothing, so stop collecting rather than grow.
+                        if !*repeat && st.code.len() < 8 {
+                            st.code.push(d);
+                        }
+                        st.swallow_text = true;
+                    }
+                    // Another key (Alt itself, a letter, a digit with Ctrl) ends the entry.
+                    None => st.code.clear(),
+                }
+            }
+            egui::Event::Text(_) if std::mem::take(&mut st.swallow_text) => {
+                changed = true;
+                continue;
+            }
+            egui::Event::Text(t) => {
+                if let Some(echo) = st.echo.take()
+                    && (echo.typed == *t || echo.system_composes)
+                {
+                    changed = true;
+                    if echo.typed != *t && echo.byte_code && t.chars().count() == 1 {
+                        // Ours was typed just before, with no key or click since: take it back.
+                        out.push(egui::Event::Key {
+                            key: Key::Backspace,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: Modifiers::NONE,
+                        });
+                        out.push(e);
+                    }
+                    continue;
+                }
+            }
+            egui::Event::PointerButton { pressed: true, .. } => st.echo = None,
+            // Focus elsewhere (another window) ends an Alt code unfinished.
+            egui::Event::WindowFocused(false) => st.code.clear(),
+            _ => {}
+        }
+        let released = alt_released(&e);
+        out.push(e);
+        if released && !st.code.is_empty() {
+            let code = std::mem::take(&mut st.code);
+            let system_composes = cfg!(target_os = "windows");
+            // A digit's own text comes with its key, before Alt is let go: text after this is
+            // the system's composed character (Windows), also for a code we name no character
+            // for (a double-byte lead byte, say), or what is typed next. A digit that sent no
+            // text must not cost it.
+            st.swallow_text = false;
+            if let Some(c) = field_code_char(&code) {
+                let byte_code = code.trim_start_matches('0').parse::<u32>().is_ok_and(|v| v <= 255);
+                st.echo = Some(AltCodeEcho { typed: c.to_string(), system_composes, byte_code });
+                out.push(egui::Event::Text(c.to_string()));
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        ctx.input_mut(|i| i.events = out);
+    }
+}

@@ -1,0 +1,54 @@
+[package]
+name = "thesis-layout"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "ThesisLayout for the desktop: 5-chapter Thai thesis & research document formatter based on KhianKrub"
+publish = false
+
+[[bin]]
+name = "thesis-layout"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.36", default-features = false, features = ["default_fonts", "wgpu", "accesskit", "wayland", "x11", "links"] }
+serde = "1"
+serde_json = "1"
+log = "0.4"
+rfd = "0.17"
+image = { version = "0.25", default-features = false, features = ["png"] }
+env_logger = { version = "0.11", default-features = false }
+# The update check (`src/updates.rs`) reads latest.json over HTTPS: a small, widely used pure-Rust
+# client (MIT OR Apache-2.0) with rustls for TLS, as KhianKrub used for its own check.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+fmv-macos-events = "=0.1.0"
+
+[target.'cfg(windows)'.dependencies]
+# Waits for the DirectX 12 adapter probe at start-up (`src/graphics.rs`); already in the build
+# through rfd, at this version.
+pollster = "0.4"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+egui_kittest = { version = "0.36", features = ["wgpu", "snapshot"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unimplemented = "deny"
+todo = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

@@ -1,0 +1,396 @@
+# Build KrubOffice for Windows (x64), check it, and publish it as a GitHub release, then write
+# latest.json (read by kruboffice.app's download card and desktop.html).
+#
+# The macOS job builds a universal app, signs it with the owner's Developer ID Application
+# certificate (hardened runtime), puts it on a signed disk image and has Apple notarize it, then
+# staples the ticket (owner, 2026-11-07: Apple Developer Program). Its secrets, set by the owner in
+# Settings › Secrets and variables › Actions:
+#   MACOS_CERTIFICATE_P12         the certificate and its private key, exported as .p12, base64
+#   MACOS_CERTIFICATE_PASSWORD    the password the .p12 was exported with
+#   MACOS_SIGN_IDENTITY           "Developer ID Application: Name (TEAMID)"
+#   APPLE_API_KEY_P8              an App Store Connect API key (.p8 file), base64
+#   APPLE_API_KEY_ID              its Key ID
+#   APPLE_API_ISSUER_ID           the Issuer ID shown above the keys
+# A tag push without them fails the macOS job (no unsigned Mac release); a manual run builds and
+# checks an ad-hoc signed app instead.
+#
+# Start it by pushing a tag that matches Cargo.toml's version (`git tag v0.1.0 && git push origin
+# v0.1.0`); run it by hand (workflow_dispatch) to build and check without releasing.
+#
+# The three programs come from private repositories at the commits in packaging/sources.json, read
+# with the SOURCES_TOKEN secret: a fine-grained token with read-only Contents access to
+# khiankrub-web-source, khitkrub-web-source and phutkrub-web-source. After a release, their desktop-only files are
+# written to sources/ (packaging/export-sources.sh) and committed to main: the web-only parts stay private.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Build one platform only (macos, windows or linux); empty builds all"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    if: ${{ !inputs.only || inputs.only == 'macos' }}
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the pinned sources
+        id: src
+        run: |
+          for app in khiankrub khitkrub phutkrub craft_fonts; do
+            echo "${app}_repo=$(jq -r ".${app}.repo" packaging/sources.json)" >> "$GITHUB_OUTPUT"
+            echo "${app}_ref=$(jq -r ".${app}.ref" packaging/sources.json)" >> "$GITHUB_OUTPUT"
+          done
+          echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khiankrub-web }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web }
+      # The programs embed fonts from a craft-fonts checkout next to their sources (../craft-fonts), as on the
+      # development Mac; without it PhutKrub builds with no bundled slide fonts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.craft_fonts_repo }}", ref: "${{ steps.src.outputs.craft_fonts_ref }}", path: src/craft-fonts }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - name: Import the Developer ID certificate
+        id: sign
+        env:
+          P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          if [ -z "$P12" ] || [ -z "$IDENTITY" ]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "::error::the signing secrets aren't set: no unsigned Mac release"; exit 1; fi
+            echo "No signing secrets: building ad-hoc signed (not for release)."
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          kpass="$(openssl rand -hex 24)"
+          security create-keychain -p "$kpass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kpass" "$keychain"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kpass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$keychain" | grep -F "$IDENTITY"
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+      - name: Build KrubOffice.app (Apple silicon and Intel)
+        env:
+          KHIANKRUB_SRC: ${{ github.workspace }}/src/khiankrub-web
+          KHITKRUB_SRC: ${{ github.workspace }}/src/khitkrub-web
+          PHUTKRUB_SRC: ${{ github.workspace }}/src/phutkrub-web
+          MACOS_SIGN_IDENTITY: ${{ steps.sign.outputs.identity }}
+        run: packaging/macos/build-app.sh --universal
+      - name: Check the app
+        run: |
+          app=dist/KrubOffice.app
+          for b in "$app/Contents/MacOS/kruboffice" "$app"/Contents/Helpers/*.app/Contents/MacOS/*; do
+            lipo -archs "$b" | grep -q arm64 && lipo -archs "$b" | grep -q x86_64 || { echo "not universal: $b"; exit 1; }
+          done
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/kruboffice" --version
+          test "$("$app/Contents/MacOS/kruboffice" --list-types)" = "$(cat packaging/types.txt)"
+          plutil -lint "$app/Contents/Info.plist"
+          ls "$app/Contents/Resources/fonts/Sarabun-Regular.ttf" "$app/Contents/Resources/icons/khiankrub-192.png"
+      - name: Notarize and staple the app
+        if: ${{ steps.sign.outputs.identity != '-' }}
+        env:
+          KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$KEY_P8" | base64 --decode > "$APPLE_API_KEY_PATH"
+          packaging/macos/notarize.sh dist/KrubOffice.app
+          rm -f "$APPLE_API_KEY_PATH"
+      - name: Disk image
+        env:
+          MACOS_SIGN_IDENTITY: ${{ steps.sign.outputs.identity }}
+        run: packaging/macos/make-dmg.sh dist/KrubOffice.app "dist/KrubOffice-${{ steps.src.outputs.version }}-macos-universal.dmg"
+      - name: Notarize and staple the disk image
+        if: ${{ steps.sign.outputs.identity != '-' }}
+        env:
+          KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$KEY_P8" | base64 --decode > "$APPLE_API_KEY_PATH"
+          packaging/macos/notarize.sh "dist/KrubOffice-${{ steps.src.outputs.version }}-macos-universal.dmg"
+          rm -f "$APPLE_API_KEY_PATH"
+      - name: Remove the signing keychain
+        if: ${{ always() && steps.sign.outputs.identity != '' && steps.sign.outputs.identity != '-' }}
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: "dist/*.dmg", if-no-files-found: error }
+
+  windows:
+    if: ${{ !inputs.only || inputs.only == 'windows' }}
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the pinned sources
+        id: src
+        shell: pwsh
+        run: |
+          $s = Get-Content packaging/sources.json | ConvertFrom-Json
+          foreach ($app in 'khiankrub', 'khitkrub', 'phutkrub', 'craft_fonts') {
+            "${app}_repo=$($s.$app.repo)" >> $env:GITHUB_OUTPUT
+            "${app}_ref=$($s.$app.ref)" >> $env:GITHUB_OUTPUT
+          }
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khiankrub-web }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web }
+      # The programs embed fonts from a craft-fonts checkout next to their sources (../craft-fonts), as on the
+      # development Mac; without it PhutKrub builds with no bundled slide fonts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.craft_fonts_repo }}", ref: "${{ steps.src.outputs.craft_fonts_ref }}", path: src/craft-fonts }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install WiX 5.0.2 and its UI and Util extensions
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+      - name: Build the installer
+        shell: pwsh
+        run: packaging/windows/package.ps1 -KhianKrub src/khiankrub-web -KhitKrub src/khitkrub-web -PhutKrub src/phutkrub-web
+      - name: Install, check, and uninstall on the runner
+        shell: pwsh
+        run: |
+          $msi = Resolve-Path "dist/KrubOffice-${{ steps.src.outputs.version }}-windows-x64.msi"
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "install failed: $($p.ExitCode)" }
+          $dir = Join-Path $env:ProgramFiles 'KrubOffice'
+          foreach ($f in 'kruboffice.exe', 'khiankrub.exe', 'khitkrub.exe', 'phutkrub.exe', 'LICENSE-MIT.txt', 'LICENSE-APACHE.txt', 'THIRD-PARTY-NOTICES.txt', 'fonts\Sarabun-Regular.ttf', 'fonts\Lomaputta.ttf', 'icons\khitkrub-192.png') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "missing after install: $f" }
+          }
+          if (-not (Get-ItemProperty 'HKLM:\Software\RegisteredApplications' -Name KrubOffice -ErrorAction SilentlyContinue)) { throw 'KrubOffice is not in Default apps' }
+          $cmd = (Get-ItemProperty 'HKLM:\Software\Classes\KrubOffice.KhitKrub.xlsx\shell\open\command').'(default)'
+          if ($cmd -notlike '*kruboffice.exe*') { throw "xlsx opens with: $cmd" }
+          # Each file type shows its program's icon in Explorer.
+          foreach ($t in @(@('KhianKrub.docx', 'khiankrub.ico'), @('KhitKrub.xlsx', 'khitkrub.ico'), @('PhutKrub.pptx', 'phutkrub.ico'))) {
+            $icon = (Get-ItemProperty "HKLM:\Software\Classes\KrubOffice.$($t[0])\DefaultIcon").'(default)'
+            if ($icon -notlike "*icons\$($t[1])*") { throw "$($t[0]) icon: $icon" }
+          }
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }
+          if (Test-Path (Join-Path $dir 'kruboffice.exe')) { throw 'kruboffice.exe left after uninstall' }
+      - name: Check the portable zip
+        shell: pwsh
+        run: |
+          $zip = Resolve-Path "dist/KrubOffice-${{ steps.src.outputs.version }}-windows-x64-portable.zip"
+          $out = Join-Path $env:RUNNER_TEMP 'portable-check'
+          Expand-Archive -Path $zip -DestinationPath $out -Force
+          $dir = Join-Path $out 'KrubOffice'
+          foreach ($f in 'portable', 'kruboffice.exe', 'khiankrub.exe', 'khitkrub.exe', 'phutkrub.exe', 'LICENSE-MIT.txt', 'THIRD-PARTY-NOTICES.txt', 'fonts\Sarabun-Regular.ttf', 'fonts\Lomaputta.ttf', 'icons\khitkrub-192.png') {
+            if (-not (Test-Path (Join-Path $dir $f))) { throw "missing in the portable zip: $f" }
+          }
+          if (-not (Test-Path (Join-Path $dir 'portable') -PathType Leaf)) { throw 'the portable marker is not a file' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/*.msi
+            dist/*-portable.zip
+          if-no-files-found: error
+
+  linux:
+    # Debian and Ubuntu package (amd64). Built on the oldest supported Ubuntu so it runs on newer releases,
+    # Debian 13 (Trixie) included.
+    if: ${{ !inputs.only || inputs.only == 'linux' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read the pinned sources
+        id: src
+        run: |
+          for app in khiankrub khitkrub phutkrub craft_fonts; do
+            echo "${app}_repo=$(jq -r ".${app}.repo" packaging/sources.json)" >> "$GITHUB_OUTPUT"
+            echo "${app}_ref=$(jq -r ".${app}.ref" packaging/sources.json)" >> "$GITHUB_OUTPUT"
+          done
+          echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khiankrub-web }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/khitkrub-web }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: src/phutkrub-web }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.craft_fonts_repo }}", ref: "${{ steps.src.outputs.craft_fonts_ref }}", path: src/craft-fonts }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libgtk-3-dev libasound2-dev desktop-file-utils rpm
+      - name: Build the .deb
+        env:
+          KHIANKRUB_SRC: ${{ github.workspace }}/src/khiankrub-web
+          KHITKRUB_SRC: ${{ github.workspace }}/src/khitkrub-web
+          PHUTKRUB_SRC: ${{ github.workspace }}/src/phutkrub-web
+        run: packaging/linux/build-deb.sh
+      - name: Install, check, and remove on the runner
+        run: |
+          deb="dist/kruboffice_${{ steps.src.outputs.version }}_amd64.deb"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          sudo apt-get install -y "./$deb"
+          kruboffice --version
+          test "$(kruboffice --list-types)" = "$(cat packaging/types.txt)"
+          for f in khiankrub khitkrub phutkrub fonts/Sarabun-Regular.ttf fonts/Lomaputta.ttf icons/khitkrub-192.png; do test -e "/usr/lib/kruboffice/$f"; done
+          for d in /usr/share/applications/kruboffice*.desktop; do desktop-file-validate "$d" || echo "::warning::$d did not validate"; done
+          sudo apt-get remove -y kruboffice
+          test ! -e /usr/lib/kruboffice
+      - name: Build the AppImage
+        run: packaging/linux/build-appimage.sh
+      - name: Run and check the AppImage
+        run: |
+          app="dist/KrubOffice-${{ steps.src.outputs.version }}-x86_64.AppImage"
+          ls -la "$app"
+          # No FUSE on the runner: the runtime extracts itself to a temporary folder instead.
+          "./$app" --appimage-extract-and-run --version
+          test "$("./$app" --appimage-extract-and-run --list-types)" = "$(cat packaging/types.txt)"
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$app" --appimage-extract >/dev/null)
+          for f in AppRun kruboffice.desktop kruboffice.png usr/lib/kruboffice/khiankrub usr/lib/kruboffice/khitkrub usr/lib/kruboffice/phutkrub usr/lib/kruboffice/fonts/Sarabun-Regular.ttf usr/lib/kruboffice/fonts/Lomaputta.ttf; do test -e "$RUNNER_TEMP/squashfs-root/$f"; done
+      - name: Build the .rpm
+        run: packaging/linux/build-rpm.sh
+      - name: Install, check, and remove the .rpm on Fedora
+        run: |
+          rpm="kruboffice-${{ steps.src.outputs.version }}-1.x86_64.rpm"
+          rpm -qip "dist/$rpm"
+          rpm -qp --requires "dist/$rpm"
+          # The oldest Fedora the package is for (glibc 2.35) and the current one.
+          for fedora in 36 latest; do
+            docker run --rm -v "$GITHUB_WORKSPACE/dist:/dist:ro" -v "$GITHUB_WORKSPACE/packaging/types.txt:/types.txt:ro" "fedora:$fedora" bash -euxc "
+              dnf install -y --setopt=install_weak_deps=False /dist/$rpm
+              kruboffice --version
+              test \"\$(kruboffice --list-types)\" = \"\$(cat /types.txt)\"
+              for f in khiankrub khitkrub phutkrub fonts/Sarabun-Regular.ttf fonts/Lomaputta.ttf icons/khitkrub-192.png; do test -e /usr/lib/kruboffice/\$f; done
+              test -e /usr/share/applications/kruboffice.desktop
+              dnf remove -y kruboffice
+              test ! -e /usr/lib/kruboffice"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.rpm
+          if-no-files-found: error
+
+  release:
+    needs: [macos, windows, linux]
+    # All platforms must have succeeded: a tag releases Windows, Linux and the notarized Mac app together.
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: main }
+      - name: Check the tag matches the version
+        id: v
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          test "v$version" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} but Cargo.toml says $version"; exit 1; }
+          test -f "packaging/release-notes/${GITHUB_REF_NAME}.md" || { echo "no release notes for ${GITHUB_REF_NAME}"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          shopt -s nullglob
+          files=(*.dmg *.msi *-portable.zip *.deb *.AppImage *.rpm)
+          sha256sum "${files[@]}" > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --target main --title "KrubOffice ${GITHUB_REF_NAME}" \
+            --notes-file "../packaging/release-notes/${GITHUB_REF_NAME}.md" "${files[@]}" SHA256SUMS
+      - name: Write latest.json for kruboffice.app
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, re
+          v = os.environ["VERSION"]
+          tag = "v" + v
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/"
+          src = json.load(open("packaging/sources.json"))
+          files = {}
+          for key, pattern in (("macos", r".*-macos-universal\.dmg$"), ("windows", r".*-windows-x64\.msi$"), ("windows_portable", r".*-windows-x64-portable\.zip$"), ("linux", r"^kruboffice_.*_amd64\.deb$"), ("linux_appimage", r"^KrubOffice-.*-x86_64\.AppImage$"), ("linux_rpm", r"^kruboffice-.*\.x86_64\.rpm$")):
+              name = next((n for n in os.listdir("out") if re.match(pattern, n)), None)
+              if name is None:
+                  continue  # this platform isn't in the release
+              files[key] = {"name": name, "url": base + name, "size": os.path.getsize(os.path.join("out", name))}
+          info = {
+              "version": v,
+              "date": datetime.date.today().isoformat(),
+              "notes": f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/tag/{tag}",
+              "includes": {k.capitalize().replace("krub", "Krub"): src[k]["version"] for k in ("khiankrub", "khitkrub", "phutkrub")},
+              "files": files,
+          }
+          json.dump(info, open("latest.json", "w"), ensure_ascii=False, indent=1)
+          open("latest.json", "a").write("\n")
+          print(open("latest.json").read())
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest.json
+          git commit -m "latest.json: KrubOffice ${GITHUB_REF_NAME}"
+          git push origin HEAD:main
+      # Desktop source public, web-only source private (owner, 2026-11-14): sources/ gets the desktop-only files of the
+      # pinned commits (packaging/export-sources.sh), committed to main after the release is out.
+      - name: Read the pinned sources
+        id: src
+        run: |
+          for app in khiankrub khitkrub phutkrub; do
+            echo "${app}_repo=$(jq -r ".${app}.repo" packaging/sources.json)" >> "$GITHUB_OUTPUT"
+            echo "${app}_ref=$(jq -r ".${app}.ref" packaging/sources.json)" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.khiankrub_repo }}", ref: "${{ steps.src.outputs.khiankrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/khiankrub, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.khitkrub_repo }}", ref: "${{ steps.src.outputs.khitkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/khitkrub, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: "${{ steps.src.outputs.phutkrub_repo }}", ref: "${{ steps.src.outputs.phutkrub_ref }}", token: "${{ secrets.SOURCES_TOKEN }}", path: _private/phutkrub, persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish the desktop source
+        env:
+          KHIANKRUB_SRC: ${{ github.workspace }}/_private/khiankrub
+          KHITKRUB_SRC: ${{ github.workspace }}/_private/khitkrub
+          PHUTKRUB_SRC: ${{ github.workspace }}/_private/phutkrub
+        run: |
+          packaging/export-sources.sh sources
+          rm -rf _private
+          git add -A -f sources
+          if git diff --cached --quiet; then echo "sources/ unchanged"; exit 0; fi
+          git commit -m "Sources for KrubOffice ${{ steps.v.outputs.version }}"
+          git push origin HEAD:main

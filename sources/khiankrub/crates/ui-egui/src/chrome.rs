@@ -1,0 +1,916 @@
+//! Title bar (Quick Access Toolbar, title, search, account) and status bar.
+
+use egui::{Align2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use serde_json::json;
+use wordcraft_doc::StoryRef;
+
+use crate::theme::{Tokens, TypeRung, paint_text, regular, semibold, text_width};
+use crate::{WordApp, icons};
+
+fn qat_button(ui: &mut Ui, app: &mut WordApp, icon: &str, tip: &str, id: &str, enabled: bool) -> egui::Response {
+    let t = Tokens::of(ui);
+    let (r, resp) = ui.allocate_exact_size(krub_icons::qat::BUTTON, Sense::click());
+    if resp.hovered() && enabled {
+        ui.painter().rect_filled(r, 4.0, t.hover);
+    }
+    let c = if enabled { t.icon } else { t.text_disabled };
+    icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(16.0, 16.0)), icon, c, if enabled { t.accent } else { c });
+    let sc = crate::widgets::shortcut_text(app, id);
+    let resp = resp.on_hover_text(if sc.is_empty() { tip.to_string() } else { format!("{tip} ({sc})") });
+    if resp.clicked() && enabled {
+        let _ = app.run(id, json!({}));
+    }
+    resp
+}
+
+/// Commands the Quick Access Toolbar's menu offers to show or hide with one click (#376).
+const QAT_MENU: [&str; 10] =
+    ["file.new", "file.open", "file.save", "file.print", "edit.undo", "edit.redo", "edit.repeat", "review.spelling", "view.readMode", "insert.table"];
+
+/// Match the toolbar's enabled state for keyboard activation too.
+pub(crate) fn qat_enabled(app: &WordApp, id: &str) -> bool {
+    match id {
+        "edit.undo" => app.session.can_undo(),
+        "edit.redo" => app.session.can_redo(),
+        "file.save" => app.has_document(),
+        _ => crate::widgets::enabled(app, id),
+    }
+}
+
+/// The Quick Access Toolbar (#379): the user's commands (Save, Undo, Redo until customized), each
+/// with a right-click menu, then the menu button that customizes it (#376).
+fn quick_access(ui: &mut Ui, app: &mut WordApp) {
+    let ids: Vec<String> = app.session.ribbon.qat().into_iter().map(str::to_string).collect();
+    for (index, id) in ids.iter().enumerate() {
+        let id = id.as_str();
+        let tip = match id {
+            "edit.undo" => crate::i18n::prefixed("Undo", app.session.undo_label().unwrap_or("")),
+            "edit.redo" => tl!("Redo").to_string(),
+            "file.save" => tl!("Save").to_string(),
+            _ => app.session.registry.get(id).map(|s| tl!(s.label).to_string()).unwrap_or_default(),
+        };
+        let enabled = qat_enabled(app, id);
+        let resp = qat_button(ui, app, crate::widgets::command_icon(id), &tip, id, enabled);
+        if app.ui.keytips == crate::keytips::Phase::Tabs && ui.is_rect_visible(resp.rect) {
+            let label = crate::keytips::qat_label(index, ids.len());
+            if label.starts_with(&app.ui.keytip_prefix) {
+                app.keytip_rects.push((resp.rect, label));
+            }
+        }
+        crate::widgets::command_menu(&resp, app, id);
+        if id == "edit.undo" {
+            undo_list_button(ui, app, enabled);
+        }
+    }
+    let t = Tokens::of(ui);
+    let resp = krub_icons::qat::customize_button(ui, qat_menu_button_id(), t.icon, t.hover);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Customize Quick Access Toolbar")));
+    let resp = resp.on_hover_text(tl!("Customize Quick Access Toolbar"));
+    egui::Popup::menu(&resp).show(|ui| {
+        ui.set_min_width(220.0);
+        qat_menu(ui, app);
+    });
+}
+
+/// The Undo button's drop-down arrow (#701), which opens [`undo_list`].
+pub(crate) fn undo_list_button_id() -> egui::Id {
+    egui::Id::new("qat_undo_list")
+}
+
+/// Row `i` of the Undo list (0 = the newest step).
+fn undo_list_row_id(i: usize) -> egui::Id {
+    undo_list_button_id().with(("row", i))
+}
+
+/// The Undo list's rows, newest first: each step named as the Undo button's tooltip names it.
+pub(crate) fn undo_list_rows(app: &WordApp) -> Vec<String> {
+    app.session.undo_history().into_iter().map(|l| tl!(l).to_string()).collect()
+}
+
+/// The Undo list's footer: how many steps a click undoes, or Cancel while none is highlighted.
+pub(crate) fn undo_list_footer(n: usize) -> String {
+    match n {
+        0 => tl!("Cancel").to_string(),
+        1 => tl!("Undo 1 Action").to_string(),
+        n => crate::i18n::fmt(tl!("Undo {n} Actions"), &[("n", &n.to_string())]),
+    }
+}
+
+/// The small arrow beside Undo: opens the list of steps to undo several at once.
+fn undo_list_button(ui: &mut Ui, app: &mut WordApp, enabled: bool) {
+    let t = Tokens::of(ui);
+    let resp = krub_icons::qat::history_arrow(ui, undo_list_button_id(), enabled, t.icon, t.text_disabled, t.hover);
+    let resp = resp.on_hover_text(tl!("Undo History"));
+    egui::Popup::menu(&resp).show(|ui| undo_list(ui, app));
+}
+
+/// The Undo list (#701): recent steps, newest first. Hovering a row highlights it and every newer
+/// one; clicking it undoes them all in one go (`edit.undoTo`).
+fn undo_list(ui: &mut Ui, app: &mut WordApp) {
+    const W: f32 = 210.0;
+    const ROW: f32 = 20.0;
+    let t = Tokens::of(ui);
+    let rows = undo_list_rows(app);
+    ui.set_width(W);
+    let (mut hovered, mut clicked) = (None, None);
+    egui::ScrollArea::vertical().max_height(ROW * 18.0).auto_shrink([false, true]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let rects: Vec<Rect> = (0..rows.len())
+            .map(|i| {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+                let resp = ui.interact(r, undo_list_row_id(i), Sense::click());
+                if resp.hovered() {
+                    hovered = Some(i);
+                }
+                if resp.clicked() {
+                    clicked = Some(i);
+                }
+                r
+            })
+            .collect();
+        for (i, (r, label)) in rects.iter().zip(&rows).enumerate() {
+            if hovered.is_some_and(|h| i <= h) {
+                ui.painter().rect_filled(*r, 0.0, t.selection);
+            }
+            // Clipped to its row: a long label never runs into the scroll bar.
+            ui.painter_at(r.shrink2(vec2(6.0, 0.0))).text(pos2(r.min.x + 6.0, r.center().y), Align2::LEFT_CENTER, label, regular(12.0), t.text);
+        }
+    });
+    ui.separator();
+    let footer = undo_list_footer(hovered.map_or(0, |h| h + 1));
+    ui.vertical_centered(|ui| ui.label(egui::RichText::new(footer).font(regular(12.0)).color(t.text)));
+    if let Some(i) = clicked {
+        let _ = app.run("edit.undoTo", json!({"count": i + 1}));
+        ui.close();
+    }
+}
+
+/// The Quick Access Toolbar's Customize button (⌄), which opens [`qat_menu`].
+pub(crate) fn qat_menu_button_id() -> egui::Id {
+    egui::Id::new("qat_menu_button")
+}
+
+/// The Quick Access Toolbar's menu: common commands to show or hide, and More Commands…
+pub(crate) fn qat_menu(ui: &mut Ui, app: &mut WordApp) {
+    ui.label(egui::RichText::new(tl!("Customize Quick Access Toolbar")).font(semibold(12.0)));
+    ui.separator();
+    for id in QAT_MENU {
+        let Some(label) = app.session.registry.get(id).map(|s| tl!(s.label).to_string()) else { continue };
+        let on = app.session.ribbon.qat().contains(&id);
+        let mark = egui::RichText::new("✓");
+        let mark = if on { mark } else { mark.color(egui::Color32::TRANSPARENT) };
+        if ui.add(egui::Button::new((mark, label)).selected(on)).clicked() {
+            let key = if on { "qatRemove" } else { "qatAdd" };
+            let _ = app.run("tools.customizeRibbon", json!({ key: id }));
+        }
+    }
+    ui.separator();
+    if ui.button(tl!("More Commands…")).clicked() {
+        crate::dialogs_ribbon::open(app, crate::dialogs_ribbon::Page::QuickAccess);
+        ui.close();
+    }
+}
+
+/// Height of the macOS integrated title bar (#225). AppKit draws the traffic lights itself, centred
+/// in the standard 28 pt title-bar band at the top of the window; moving them would take AppKit
+/// calls (`unsafe`, which the workspace forbids). So the title bar is that band: the lights sit
+/// vertically centred in it, with the controls beside them.
+pub const MAC_TITLE_BAR: f32 = 28.0;
+/// Where the apps put the macOS traffic lights' centres (`krub_icons::chrome::MAC_LIGHTS_CENTRE_Y`).
+pub const MAC_LIGHTS_CENTRE_Y: f32 = krub_icons::chrome::MAC_LIGHTS_CENTRE_Y;
+/// The traffic lights as AppKit lays them out: button diameter, centre-to-centre pitch and the
+/// first button's left edge (8–10 pt depending on the macOS version; the larger value keeps the
+/// gap after them from shrinking).
+const MAC_LIGHT: f32 = 12.0;
+const MAC_LIGHT_PITCH: f32 = 20.0;
+const MAC_LIGHTS_LEFT: f32 = 10.0;
+/// Where title-bar content starts to the right of the traffic lights (the title bar here, the
+/// Backstage back button, #222): the end of the three lights plus the same gap the lights keep
+/// from the top of the window.
+pub const MAC_CONTENT_LEFT: f32 = MAC_LIGHTS_LEFT + 2.0 * MAC_LIGHT_PITCH + MAC_LIGHT + (MAC_TITLE_BAR - MAC_LIGHT) / 2.0;
+
+/// The macOS title bar as laid out around the traffic lights: its height and where content starts
+/// after the lights. The app measures the real buttons (they grew in macOS 26); until then, or if it
+/// can't, the standard layout above.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MacTitleBar {
+    pub height: f32,
+    pub content_left: f32,
+}
+
+impl Default for MacTitleBar {
+    fn default() -> Self {
+        Self { height: MAC_TITLE_BAR, content_left: MAC_CONTENT_LEFT }
+    }
+}
+
+impl MacTitleBar {
+    /// The bar for traffic lights whose right edge is `lights_right` and whose centre is
+    /// `lights_centre_y` below the top of the window: the lights centred in it, and content the
+    /// same gap after them as they keep from the top. Never smaller than the standard layout.
+    pub fn around_lights(lights_right: f32, lights_centre_y: f32, light: f32) -> Self {
+        let height = (2.0 * lights_centre_y).max(MAC_TITLE_BAR);
+        let gap = (height - light) / 2.0;
+        Self { height, content_left: (lights_right + gap).clamp(MAC_CONTENT_LEFT, f32::from(i8::MAX)) }
+    }
+}
+
+/// The document's state for the file pill's card: "Saved", "Edited", "Saved to Google Drive", or
+/// for a new document on the web, its draft in this browser.
+fn file_state(app: &WordApp) -> String {
+    if let Some(saved) = app.services.browser_recovery.as_ref().and_then(|r| (r.open_draft)()) {
+        return if saved { tl!("Saved on this device") } else { tl!("Saving…") }.to_string();
+    }
+    if app.session.dirty {
+        tl!("Edited")
+    } else if app.drive_file_name().is_some() {
+        tl!("Saved to Google Drive")
+    } else if app.session.path.is_some() {
+        tl!("Saved")
+    } else {
+        tl!("Not saved")
+    }
+    .to_string()
+}
+
+/// Where the document is kept, for the card: Google Drive, its folder, or this browser.
+fn file_place(app: &WordApp) -> Option<String> {
+    if app.drive_file_name().is_some() {
+        Some("Google Drive".to_string())
+    } else if let Some(path) = &app.session.path {
+        Some(path.parent().map_or_else(|| path.display().to_string(), |p| p.display().to_string()))
+    } else if app.services.browser_recovery.as_ref().and_then(|r| (r.open_draft)()).is_some() {
+        Some(tl!("Draft in this browser").to_string())
+    } else {
+        None
+    }
+}
+
+/// The icon in front of [`file_place`]'s line, chosen the same way.
+fn file_place_icon(app: &WordApp) -> Option<&'static str> {
+    if app.drive_file_name().is_some() {
+        Some("cloud")
+    } else if app.session.path.is_some() {
+        Some("folder")
+    } else if app.services.browser_recovery.as_ref().and_then(|r| (r.open_draft)()).is_some() {
+        Some("this-browser")
+    } else {
+        None
+    }
+}
+
+/// The file pill (`krub_icons::chrome::file_pill`) centred in `area`: the document's name (a
+/// Google Drive document with the cloud in front). A click opens its card: the whole name, the
+/// state, where it is kept and Rename (owner, 2026-11-18).
+pub(crate) fn file_pill(app: &mut WordApp, ui: &mut Ui, area: Rect) {
+    let t = Tokens::get(ui.ctx()).band();
+    let name = if app.has_document() { app.title_stem() } else { "KhianKrub".to_string() };
+    let cloud = |p: &egui::Painter, r: Rect| icons::paint(p, r, "cloud", t.text, t.accent);
+    let marker: Option<krub_icons::chrome::Marker> = if app.drive_file_name().is_some() { Some(&cloud) } else { None };
+    let Some(resp) = krub_icons::chrome::file_pill(ui, area, &name, t.accent, t.text, marker) else { return };
+    let state = file_state(app);
+    // Named as the old title was: "Report (draft) — Saved on this device", "Report — Saved".
+    let draft = app.services.browser_recovery.as_ref().and_then(|r| (r.open_draft)()).is_some();
+    let label = if draft { format!("{name} ({}) — {state}", tl!("draft")) } else { format!("{name} — {state}") };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    if !app.has_document() {
+        return;
+    }
+    let place = file_place(app);
+    egui::Popup::menu(&resp).show(|ui| {
+        let card = krub_icons::chrome::FileCard { name: &name, state: &state, place: place.as_deref(), action: Some(tl!("Rename…")) };
+        let icons = krub_icons::chrome::FileCardIcons {
+            name: Some("file-name"),
+            state: draft.then_some("this-device"),
+            place: file_place_icon(app),
+            action: Some("pencil"),
+        };
+        if krub_icons::chrome::file_card_with_icons(ui, &card, &icons) {
+            let _ = app.run("file.rename", json!({}));
+            ui.close();
+        }
+        // UI experiment (owner, 2026-11-23): Comments is in the file name's menu, with the number
+        // of open ones; it opens them in the right panel.
+        ui.separator();
+        let open = app.session.doc.comments.values().filter(|c| c.parent.is_none() && !c.resolved).count();
+        let label = if open > 0 { format!("{} ({open})", tl!("Comments")) } else { tl!("Comments").to_string() };
+        if crate::ribbon::menu_icon_button(ui, "comment", &label, "", true, app.session.view.comments_pane).clicked() {
+            app.session.view.comments_pane = true;
+            crate::panes::set_right_collapsed(ui.ctx(), false);
+            ui.close();
+        }
+    });
+}
+
+/// The width of the Quick Access Toolbar's buttons, so the bar can keep them in order at its
+/// right end.
+pub(crate) fn quick_access_width(app: &WordApp) -> f32 {
+    let ids = app.session.ribbon.qat();
+    let buttons = ids.len() as f32 * krub_icons::qat::BUTTON.x;
+    let undo = if ids.contains(&"edit.undo") { krub_icons::qat::ARROW.x + krub_icons::qat::GAP } else { 0.0 };
+    let customize = krub_icons::qat::ARROW.x;
+    buttons + undo + customize + ids.len() as f32 * krub_icons::qat::GAP
+}
+
+/// The Quick Access Toolbar on the bar's left, after File (owner, 2026-11-18).
+pub(crate) fn bar_quick_access(app: &mut WordApp, ui: &mut Ui) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(krub_icons::qat::GAP, 0.0);
+        quick_access(ui, app);
+    });
+}
+
+/// The right end of the one bar (owner, 2026-11-18), drawn right to left: the user icon with its
+/// menu. Returns its left edge.
+pub(crate) fn bar_right(app: &mut WordApp, ui: &mut Ui) -> f32 {
+    let t = Tokens::get(ui.ctx()).band();
+    let initials: String = app.session.user_initials().chars().take(2).collect();
+    let resp = krub_icons::chrome::avatar(ui, &initials, t.accent, t.on_accent, tl!("Account"));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tl!("Account")));
+    if app.ui.keytips == crate::keytips::Phase::Tabs {
+        app.keytip_rects.push((resp.rect, crate::keytips::SEARCH_LETTER.to_string()));
+    }
+    egui::Popup::menu(&resp).show(|ui| {
+        ui.set_min_width(240.0);
+        // Accent colours (owner, 2026-11-25: style A), as the same icons elsewhere.
+        krub_icons::tabler_colour::with_colour(&ui.ctx().clone(), true, || user_menu(ui, app));
+    });
+    // UI experiment: the button for the panel on the right, left of the user icon.
+    ui.add_space(4.0);
+    if crate::panes::panel_toggle(ui, app, true) {
+        crate::panes::toggle_side(app, &ui.ctx().clone(), true);
+    }
+    ui.min_rect().min.x
+}
+
+/// The user icon's menu (owner, 2026-11-18): the name comments are signed with, then Search,
+/// Comments, the editing mode and, where it applies, AutoSave. Share and Report a problem left
+/// the bar with it.
+fn user_menu(ui: &mut Ui, app: &mut WordApp) {
+    use crate::ribbon::menu_icon_button;
+    let author = app.session.author.clone();
+    if ui
+        .button(egui::RichText::new(if author.is_empty() { tl!("Your name").to_string() } else { author }).strong())
+        .on_hover_text(tl!("Set your name in File › Options"))
+        .clicked()
+    {
+        let _ = app.run("ui.backstage", json!({"value": true, "page": "options", "pane": "general"}));
+        ui.close();
+    }
+    ui.separator();
+    let search = match crate::widgets::shortcut_text(app, "tools.search") {
+        k if k.is_empty() => tl!("Search commands and help").to_string(),
+        k => format!("{} ({k})", tl!("Search commands and help")),
+    };
+    if menu_icon_button(ui, "search", &search, "", true, false).clicked() {
+        let _ = app.run("tools.search", json!({}));
+        ui.close();
+    }
+    let doc = app.has_document();
+    // UI experiment: Comments moved to the file name's menu.
+    ui.separator();
+    ui.label(egui::RichText::new(tl!("Editing")).small().weak());
+    let track = app.session.doc.settings.track_changes;
+    let view_only = app.session.view_only;
+    if menu_icon_button(ui, "pencil", tl!("Editing — edit the document directly"), "", doc, !view_only && !track).clicked() {
+        // Leave view-only first: it refuses the tracking command.
+        let _ = app.run("review.viewOnly", json!({"value": false}));
+        let _ = app.run("review.trackChanges", json!({"value": false}));
+        ui.close();
+    }
+    if menu_icon_button(ui, "trackChanges", tl!("Reviewing — edits become suggestions"), "", doc, !view_only && track).clicked() {
+        let _ = app.run("review.viewOnly", json!({"value": false}));
+        let _ = app.run("review.trackChanges", json!({"value": true}));
+        ui.close();
+    }
+    if menu_icon_button(ui, "eye", tl!("View only — no changes or suggestions"), "", doc, view_only).clicked() {
+        let _ = app.run("review.viewOnly", json!({"value": true}));
+        ui.close();
+    }
+    // AutoSave (the desktop): on with a saved document; otherwise the reason, and Save As where
+    // that helps (#196, #176).
+    if !cfg!(target_arch = "wasm32") && doc {
+        ui.separator();
+        let block = app.autosave_block();
+        let on = app.autosaves();
+        let tip = block.as_ref().map_or_else(|| tl!("AutoSave saves every change to the file (needs a saved document)").to_string(), |b| b.reason());
+        if menu_icon_button(ui, "save", tl!("AutoSave"), "", true, on).on_hover_text(tip).clicked() {
+            match block {
+                None => {
+                    let _ = app.run("file.autosave", json!({}));
+                }
+                Some(b) if b.save_as_helps() => {
+                    let _ = app.save_as(crate::file_dialogs::AfterSave::AutoSave);
+                }
+                Some(b) => app.status(b.reason()),
+            }
+            ui.close();
+        }
+    }
+}
+
+/// The one bar where the ribbon is hidden (File, Focus): the same band and height as the tab
+/// strip, the traffic lights' room on macOS, the file pill and the right end, no tabs.
+pub fn title_bar(app: &mut WordApp, ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx()).band();
+    let mac = app.integrated_titlebar;
+    let left = if mac { app.mac_titlebar.content_left as i8 } else { 8 };
+    egui::Panel::top("title_bar")
+        .exact_size(krub_icons::chrome::ONE_BAR_H)
+        .show_separator_line(false)
+        .frame(egui::Frame::NONE.fill(t.title_bar).inner_margin(egui::Margin {
+            left,
+            right: 10,
+            top: krub_icons::chrome::ONE_BAR_GAP as i8,
+            bottom: krub_icons::chrome::ONE_BAR_FOOT as i8,
+        }))
+        .show(ui, |ui| {
+            crate::theme::band_ui(ui);
+            let band = ui.clip_rect();
+            crate::band_motifs::set_band_rect(ui.ctx(), band);
+            let (_, motif) = crate::theme::band(ui.ctx());
+            crate::band_motifs::paint(ui.painter(), band, motif, Tokens::get(ui.ctx()).dark);
+            window_drag(ui, band);
+            let row = ui.max_rect();
+            let right = ui
+                .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(krub_icons::qat::GAP, 0.0);
+                    bar_right(app, ui)
+                })
+                .inner;
+            let left = ui
+                .scope_builder(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                    bar_quick_access(app, ui);
+                    ui.min_rect().max.x
+                })
+                .inner;
+            file_pill(app, ui, krub_icons::chrome::pill_area(row, left, right));
+        });
+}
+
+/// Dragging the bar's empty parts moves the window; a double-click maximises it (the integrated
+/// title bar on macOS). Registered before the bar's buttons, which take their own clicks.
+pub(crate) fn window_drag(ui: &mut Ui, bar: Rect) {
+    let drag = ui.interact(bar, ui.id().with("title_drag"), Sense::click_and_drag());
+    if drag.drag_started() {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if drag.double_clicked() {
+        let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+    }
+}
+
+pub fn status_bar(app: &mut WordApp, ui: &mut Ui) {
+    // Accent colours (owner, 2026-11-25: style A, "the status bar too").
+    let ctx = ui.ctx().clone();
+    krub_icons::tabler_colour::with_colour(&ctx, true, || status_bar_body(app, ui));
+}
+
+fn status_bar_body(app: &mut WordApp, ui: &mut Ui) {
+    let t = Tokens::of(ui);
+    egui::Panel::bottom("status")
+        .exact_size(26.0)
+        .frame(
+            egui::Frame::NONE
+                .fill(t.status_bar)
+                .inner_margin(egui::Margin { left: 12, right: 12, top: 0, bottom: 0 })
+                .stroke(Stroke::new(1.0, t.border)),
+        )
+        .show(ui, |ui| {
+            // No document open (#1129): an empty status bar.
+            if !app.has_document() {
+                return;
+            }
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing = vec2(14.0, 0.0);
+                let l = app.session.layout();
+                let page = if app.session.selects_whole_story() {
+                    app.session.page_hint.min(l.pages.len().saturating_sub(1)) + 1
+                } else {
+                    l.caret_on(&app.session.sel.focus, app.session.page_hint).map(|c| c.page + 1).unwrap_or(1)
+                };
+                let st = |ui: &mut Ui, s: &str| {
+                    let font = TypeRung::Caption.regular();
+                    let track = TypeRung::Caption.tracking();
+                    let w = text_width(ui.painter(), s, &font, track, t.text_dim);
+                    let (r, resp) = ui.allocate_exact_size(vec2(w + 1.0, TypeRung::Caption.line_height()), Sense::click());
+                    paint_text(ui.painter(), pos2(r.min.x, r.min.y), Align2::LEFT_TOP, s, &font, track, t.text_dim);
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, s));
+                    resp
+                };
+                if st(ui, &crate::i18n::fmt(tl!("Page {page} of {pages}"), &[("page", &page.to_string()), ("pages", &l.pages.len().to_string())]))
+                    .on_hover_text(tl!("Go To (⌘⌥G)"))
+                    .clicked()
+                {
+                    let _ = app.run("ui.dialog", json!({"name": "goto"}));
+                }
+                let words = app.cached_word_count();
+                // A selected picture/shape/text box isn't a text selection: show the total.
+                let wtxt = if app.session.sel.is_collapsed() || crate::objects::selected(app).is_some() {
+                    crate::i18n::fmt(tl!("{words} words"), &[("words", &words.to_string())])
+                } else {
+                    let sw = wordcraft_doc::count_words(&app.session.selected_text());
+                    crate::i18n::fmt(tl!("{selected} of {words} words"), &[("selected", &sw.to_string()), ("words", &words.to_string())])
+                };
+                if st(ui, &wtxt).clicked() {
+                    let _ = app.run("ui.dialog", json!({"name": "wordCount"}));
+                }
+                if app.session.sel.focus.story != StoryRef::Body && !crate::canvas::in_text_box(app) {
+                    st(ui, tl!("Editing header/footer"));
+                }
+                // The language at the caret; a click sets the proofing language (Review › Language).
+                let lang = crate::ribbon::caret_language(app);
+                let missing = crate::ribbon::caret_missing_dictionary(app);
+                let shown = if missing.is_some() { crate::i18n::fmt(tl!("{language} (no dictionary)"), &[("language", &lang)]) } else { lang.clone() };
+                let tip = match missing {
+                    Some(name) => crate::i18n::fmt(
+                        tl!("No spelling dictionary for {language} is installed, so it isn't checked. KhianKrub looks for the Hunspell dictionary {name} in the WORDCRAFT_DICTIONARIES folder and in the usual system locations."),
+                        &[("language", &lang), ("name", name)],
+                    ),
+                    None => tl!("Language").to_string(),
+                };
+                let resp = st(ui, &shown).on_hover_text(tip);
+                egui::Popup::menu(&resp).show(|ui| {
+                    ui.set_min_width(200.0);
+                    crate::ribbon::language_menu(ui, app);
+                });
+                if app.session.doc.settings.track_changes {
+                    st(ui, tl!("Track Changes: On"));
+                }
+                // Fonts the document uses that aren't installed: they're drawn in other fonts, so
+                // the text can wrap and paginate unlike where the document was made (#4770).
+                let missing = app.cached_missing_fonts(&l).0;
+                let count = missing.iter().filter(|f| !f.metric_compatible).count();
+                if count > 0 {
+                    let label = if count == 1 {
+                        tl!("1 font not installed").to_string()
+                    } else {
+                        crate::i18n::fmt(tl!("{n} fonts not installed"), &[("n", &count.to_string())])
+                    };
+                    let resp = {
+                        let font = TypeRung::Caption.regular();
+                        let track = TypeRung::Caption.tracking();
+                        let w = text_width(ui.painter(), &label, &font, track, t.text_dim);
+                        let (r, resp) = ui.allocate_exact_size(vec2(17.0 + w + 1.0, TypeRung::Caption.line_height()), Sense::click());
+                        crate::widgets::paint_font_warning(ui.painter(), Rect::from_min_size(pos2(r.min.x, r.center().y - 6.5), vec2(13.0, 13.0)));
+                        paint_text(ui.painter(), pos2(r.min.x + 17.0, r.min.y), Align2::LEFT_TOP, &label, &font, track, t.text_dim);
+                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+                        resp
+                    }
+                    .on_hover_text(tl!("Shown in substitute fonts. Click for details."));
+                    egui::Popup::menu(&resp).show(|ui| {
+                        ui.set_min_width(260.0);
+                        ui.label(egui::RichText::new(tl!("Not installed — shown as")).strong());
+                        // A hostile file can name thousands of fonts: list the first few.
+                        const SHOWN: usize = 20;
+                        for f in missing.iter().filter(|f| !f.metric_compatible).take(SHOWN) {
+                            ui.label(format!("{} → {}", f.font, f.shown_as.join(", ")));
+                        }
+                        if count > SHOWN {
+                            ui.label(crate::i18n::fmt(tl!("…and {n} more"), &[("n", &(count - SHOWN).to_string())]));
+                        }
+                        ui.separator();
+                        if missing.iter().any(|f| f.download.is_some()) && ui.button(tl!("Get the Missing Fonts…")).clicked() {
+                            let _ = app.run("ui.dialog", json!({"name": "fontDownload"}));
+                            ui.close();
+                        }
+                        if ui.button(tl!("Add Font…")).clicked() {
+                            let _ = app.run("font.add", json!({}));
+                            ui.close();
+                        }
+                    });
+                }
+                if app.session.prefs.overtype && st(ui, tl!("Overtype")).on_hover_text(tl!("Click to switch back to inserting")).clicked() {
+                    let _ = app.run("text.overtype", json!({"value": false}));
+                }
+                if let Some(recovery) = &app.services.browser_recovery {
+                    let text = crate::i18n::t((recovery.status)());
+                    let button = egui::Button::new(text).frame(false).truncate();
+                    let width = (ui.available_width() - 380.0).clamp(72.0, 200.0);
+                    if ui.add_sized(vec2(width, 20.0), button).on_hover_text(text).clicked() {
+                        let _ = app.run("ui.recoveryDrafts", json!({}));
+                    }
+                }
+                if let Some((msg, at)) = &app.status_msg
+                    && crate::now_ms() - at < 6000.0
+                {
+                    let font = TypeRung::Caption.regular();
+                    let track = TypeRung::Caption.tracking();
+                    paint_text(ui.painter(), pos2(ui.cursor().min.x, ui.cursor().min.y), Align2::LEFT_TOP, msg, &font, track, t.accent_text);
+                    ui.allocate_space(vec2(text_width(ui.painter(), msg, &font, track, t.accent_text) + 1.0, TypeRung::Caption.line_height()));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+                    let reading = app.session.view.read_mode;
+                    let z = (if reading { app.session.view.read_zoom } else { app.canvas.scale / crate::canvas::PX_PER_PT } * 100.0).round();
+                    let ztxt = format!("{z}%");
+                    let zfont = TypeRung::Caption.regular();
+                    let ztrack = TypeRung::Caption.tracking();
+                    let zw = text_width(ui.painter(), &ztxt, &zfont, ztrack, t.text_dim);
+                    let (zr, zresp) = ui.allocate_exact_size(vec2(zw + 1.0, TypeRung::Caption.line_height()), Sense::click());
+                    paint_text(ui.painter(), pos2(zr.min.x, zr.min.y), Align2::LEFT_TOP, &ztxt, &zfont, ztrack, t.text_dim);
+                    if zresp.clicked() && !reading {
+                        let _ = app.run("ui.dialog", json!({ "name": "zoom" }));
+                    }
+                    if small_icon(ui, "plus", tl!("Zoom In")) {
+                        if reading {
+                            let _ = app.run("view.readTextSize", json!({"value": (z + 10.0).min(150.0)}));
+                        } else {
+                            let _ = app.run("view.zoomIn", json!({}));
+                        }
+                    }
+                    // Reading zoom changes only reading presentation, never the normal view zoom.
+                    let mut v = if reading { app.session.view.read_zoom } else { app.canvas.scale / crate::canvas::PX_PER_PT };
+                    let slider = egui::Slider::new(&mut v, if reading { 0.75..=1.5 } else { 0.1..=5.0 }).logarithmic(!reading).show_value(false);
+                    ui.spacing_mut().slider_width = 110.0;
+                    if ui.add(slider).changed() {
+                        let command = if reading { "view.readTextSize" } else { "view.zoom" };
+                        let _ = app.run(command, json!({"value": (v * 100.0).round()}));
+                    }
+                    if small_icon(ui, "minus", tl!("Zoom Out")) {
+                        if reading {
+                            let _ = app.run("view.readTextSize", json!({"value": (z - 10.0).max(75.0)}));
+                        } else {
+                            let _ = app.run("view.zoomOut", json!({}));
+                        }
+                    }
+                    ui.add_space(10.0);
+                    let mode = app.session.view.mode;
+                    let read = app.session.view.read_mode;
+                    for (icon, id, name, on) in [
+                        ("webLayout", "view.webLayout", tl!("Web Layout"), mode == wordcraft_layout::ViewMode::Web),
+                        ("printLayout", "view.printLayout", tl!("Print Layout"), mode == wordcraft_layout::ViewMode::Print && !read),
+                        ("readMode", "view.readMode", tl!("Read Mode"), read),
+                    ] {
+                        let (r, resp) = ui.allocate_exact_size(vec2(22.0, 20.0), Sense::click());
+                        if on {
+                            ui.painter().rect_filled(r, 3.0, t.checked);
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(r, 3.0, t.hover);
+                        }
+                        icons::paint(ui.painter(), r.shrink(3.0), icon, t.icon, t.accent);
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, name));
+                        if resp.on_hover_text(name).clicked() {
+                            let _ = app.run(id, json!({}));
+                        }
+                    }
+                    ui.add_space(8.0);
+                    let focus = tl!("Focus");
+                    let focus_w = ui.ctx().fonts_mut(|f| f.layout_no_wrap(focus.to_string(), regular(11.5), t.text_dim).size().x);
+                    let (r, resp) = ui.allocate_exact_size(vec2((focus_w + 26.0).max(56.0), 20.0), Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(r, 3.0, t.hover);
+                    }
+                    icons::paint(ui.painter(), Rect::from_min_size(r.min + vec2(2.0, 2.0), vec2(16.0, 16.0)), "focus", t.icon, t.accent);
+                    let ffont = TypeRung::Caption.regular();
+                    let ftrack = TypeRung::Caption.tracking();
+                    paint_text(
+                        ui.painter(),
+                        pos2(r.min.x + 22.0, r.center().y - TypeRung::Caption.line_height() / 2.0),
+                        Align2::LEFT_TOP,
+                        focus,
+                        &ffont,
+                        ftrack,
+                        t.text_dim,
+                    );
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, focus));
+                    if resp.clicked() {
+                        let _ = app.run("view.focus", json!({}));
+                    }
+                });
+            });
+        });
+}
+
+fn small_icon(ui: &mut Ui, icon: &str, tip: &str) -> bool {
+    let t = Tokens::of(ui);
+    let (r, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 3.0, t.hover);
+    }
+    icons::paint(ui.painter(), r.shrink(3.0), icon, t.icon, t.accent);
+    resp.on_hover_text(tip).clicked()
+}
+
+/// [`WordApp::cached_missing_fonts`]: the list, and the warnings by font key.
+pub type MissingFontsCache =
+    (std::sync::Arc<Vec<wordcraft_engine::cmd::font::MissingFont>>, std::sync::Arc<std::collections::HashMap<String, String>>);
+
+/// [`WordApp::missing_fonts`]: the layout the list was read from, and the list.
+pub type MissingFontsMemo = (std::sync::Weak<wordcraft_layout::DocLayout>, MissingFontsCache);
+
+impl WordApp {
+    /// [`wordcraft_engine::cmd::font::missing_fonts`] for `layout`, and the font box's warnings
+    /// by [`font_key`](wordcraft_engine::cmd::font::font_key) (the layout-changing ones, with the
+    /// faces drawn instead), read again only when the document is laid out again (adding or
+    /// removing a font lays it out again).
+    pub fn cached_missing_fonts(&mut self, layout: &std::sync::Arc<wordcraft_layout::DocLayout>) -> MissingFontsCache {
+        if !self.missing_fonts.0.upgrade().is_some_and(|seen| std::sync::Arc::ptr_eq(&seen, layout)) {
+            let found = wordcraft_engine::cmd::font::missing_fonts(&self.session.doc, layout);
+            let warnings = found
+                .iter()
+                .filter(|f| !f.metric_compatible)
+                .map(|f| (wordcraft_engine::cmd::font::font_key(&f.font), f.shown_as.join(", ")))
+                .collect();
+            self.missing_fonts = (std::sync::Arc::downgrade(layout), (std::sync::Arc::new(found), std::sync::Arc::new(warnings)));
+        }
+        self.missing_fonts.1.clone()
+    }
+
+    /// The font box's warning for `font` (a stored name): the faces its text is drawn in
+    /// instead, when the status bar lists it as missing and changing the layout. Read from the
+    /// same list as the status bar, so the two never disagree. At a collapsed caret, where the
+    /// box shows the font typing will use, the substitute layout will draw it in is named instead.
+    pub fn font_box_warning(&mut self, font: &str) -> Option<String> {
+        let ahead = self.session.sel.is_collapsed();
+        self.font_box_warning_or(font, ahead, |doc| wordcraft_engine::cmd::font::shown_as(doc, font))
+    }
+
+    /// The Font dialog's font box's warning for `font`, the font OK applies: from the status
+    /// bar's list, else the substitute layout will draw it in, whatever is selected.
+    pub fn font_dialog_warning(&mut self, font: &str) -> Option<String> {
+        self.font_box_warning_or(font, true, |doc| wordcraft_engine::cmd::font::shown_as(doc, font))
+    }
+
+    /// The Font dialog's Asian text font box's warning for `font_ea` (the Latin text font being
+    /// `font`): the face layout draws Chinese, Japanese and Korean text in when `font_ea` is
+    /// missing.
+    pub fn east_asian_font_box_warning(&mut self, font_ea: &str, font: &str) -> Option<String> {
+        let shown = wordcraft_engine::cmd::font::east_asian_shown_as(&self.session.doc, font_ea, font)?;
+        wordcraft_engine::cmd::font::warns(font_ea, &shown).then_some(shown)
+    }
+
+    /// The font box's warning for `font`: from the status bar's list, else, when the box shows
+    /// a font to come (`ahead`), the family `unshown` says its text will be drawn in.
+    fn font_box_warning_or(&mut self, font: &str, ahead: bool, unshown: impl FnOnce(&wordcraft_doc::Document) -> Option<String>) -> Option<String> {
+        let layout = self.session.layout();
+        let key = wordcraft_engine::cmd::font::font_key(font);
+        if let Some(w) = self.cached_missing_fonts(&layout).1.get(&key) {
+            return Some(w.clone());
+        }
+        let shown = ahead.then(|| unshown(&self.session.doc)).flatten()?;
+        wordcraft_engine::cmd::font::warns(font, &shown).then_some(shown)
+    }
+
+    /// Word count, recomputed only when the document changes.
+    pub fn cached_word_count(&mut self) -> usize {
+        // The count option changes the count without a document change.
+        let key = self.session.rev().wrapping_mul(2) | u64::from(self.session.prefs.count_notes);
+        if self.word_count.0 != key {
+            self.word_count = (key, self.session.word_count());
+        }
+        self.word_count.1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // From WordCraft #4770: the font box's missing-font warnings.
+    #[test]
+    fn the_font_box_warns_where_the_status_bar_does_and_before_typing() {
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+        let missing = "Wordcraft Nowhere Face";
+        // An empty paragraph in a missing font: no letters show it yet, still worth a warning.
+        a.session.run("select.all", &json!({})).unwrap();
+        a.session.run("format.font", &json!({"name": missing})).unwrap();
+        assert!(a.font_box_warning(missing).is_some(), "an empty paragraph warns");
+        // Text in it: the status bar's list decides.
+        a.session.run("text.insert", &json!({"text": "Hello"})).unwrap();
+        let l = a.session.layout();
+        let (list, _) = a.cached_missing_fonts(&l);
+        assert!(list.iter().any(|f| f.font == missing), "{list:?}");
+        assert!(a.font_box_warning(missing).is_some());
+        // A missing font just picked at the end of text in an installed one warns before typing.
+        a.session.run("select.all", &json!({})).unwrap();
+        a.session.run("format.font", &json!({"name": "JetBrains Mono"})).unwrap();
+        a.session.run("caret.docEnd", &json!({})).unwrap();
+        a.session.run("format.font", &json!({"name": "Wordcraft Just Picked"})).unwrap();
+        assert!(a.font_box_warning("Wordcraft Just Picked").is_some(), "picked at the caret");
+        // Over a selection the box shows the selected text's font, which the list decides.
+        a.session.run("select.all", &json!({})).unwrap();
+        assert!(a.font_box_warning("Wordcraft Half Typed").is_none());
+    }
+
+    #[test]
+    fn the_east_asian_font_box_names_the_face_its_text_is_drawn_in() {
+        let mincho = "Wordcraft Mincho Gone";
+        let mut doc = wordcraft_doc::Document::new();
+        doc.settings.roman_fonts = vec![mincho.into()];
+        let mut a = WordApp::new(wordcraft_engine::Session::new(doc), crate::Services::default());
+        let want = wordcraft_engine::cmd::font::east_asian_shown_as(&a.session.doc, mincho, "JetBrains Mono");
+        assert!(want.is_some(), "not installed");
+        assert_eq!(a.east_asian_font_box_warning(mincho, "JetBrains Mono"), want, "an empty paragraph warns");
+    }
+
+    #[test]
+    fn the_font_dialog_warns_for_a_missing_font_over_a_selection() {
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+        a.session.run("text.insert", &json!({"text": "Hello"})).unwrap();
+        a.session.run("select.all", &json!({})).unwrap();
+        a.session.run("format.font", &json!({"name": "JetBrains Mono"})).unwrap();
+        assert!(a.east_asian_font_box_warning("Wordcraft Mincho Gone", "JetBrains Mono").is_some(), "the Asian box");
+        assert!(a.font_dialog_warning("Wordcraft Dialog Gone").is_some(), "the Latin box");
+        assert!(a.font_dialog_warning("JetBrains Mono").is_none(), "an installed font");
+        // The ribbon's box over the selection shows the selected text's font: the list decides.
+        assert!(a.font_box_warning("Wordcraft Dialog Gone").is_none());
+    }
+
+    #[test]
+    fn the_asian_box_names_the_face_cjk_text_gets_even_for_a_font_latin_text_uses() {
+        let gone = "Wordcraft Both Ways Gone";
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+        a.session.run("text.insert", &json!({"text": "Hello"})).unwrap();
+        a.session.run("select.all", &json!({})).unwrap();
+        a.session.run("format.font", &json!({"name": gone})).unwrap();
+        assert!(a.font_box_warning(gone).is_some(), "listed for its Latin text");
+        let want = wordcraft_engine::cmd::font::east_asian_shown_as(&a.session.doc, gone, "JetBrains Mono");
+        assert!(want.is_some());
+        assert_eq!(a.east_asian_font_box_warning(gone, "JetBrains Mono"), want);
+    }
+
+    fn ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        crate::theme::apply(&ctx, crate::theme::Appearance::Light);
+        ctx.run_ui(egui::RawInput::default(), |_| {}).drop_without_applying_deltas();
+        ctx
+    }
+
+    fn frame(ctx: &egui::Context, n: &mut u32, events: Vec<egui::Event>, a: &mut WordApp) {
+        *n += 1;
+        let input = egui::RawInput { time: Some(f64::from(*n) / 60.0), predicted_dt: 1.0 / 60.0, events, ..Default::default() };
+        ctx.run_ui(input, |ui| title_bar(a, ui)).drop_without_applying_deltas();
+    }
+
+    fn click(ctx: &egui::Context, n: &mut u32, pos: egui::Pos2, a: &mut WordApp) {
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(ctx, n, vec![egui::Event::PointerMoved(pos), button(true)], a);
+        frame(ctx, n, vec![button(false)], a);
+    }
+
+    /// #701: the arrow beside Undo lists the session's undo steps, newest first; clicking the third
+    /// row undoes three steps at once.
+    #[test]
+    fn undo_list_matches_the_session_and_undoes_up_to_the_clicked_row() {
+        let mut a = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), crate::Services::default());
+        a.run("text.insert", json!({"text": "Hello"})).unwrap();
+        a.run("select.all", json!({})).unwrap();
+        a.run("format.bold", json!({})).unwrap();
+        a.run("format.italic", json!({})).unwrap();
+        a.run("caret.docEnd", json!({})).unwrap();
+        a.run("text.insert", json!({"text": " world"})).unwrap();
+        let session: Vec<String> = a.session.undo_history().into_iter().map(str::to_string).collect();
+        assert_eq!(session, ["Typing", "Italic", "Bold", "Typing"]);
+        assert_eq!(undo_list_rows(&a), session);
+        assert_eq!(undo_list_footer(0), "Cancel");
+        assert_eq!(undo_list_footer(1), "Undo 1 Action");
+        assert_eq!(undo_list_footer(3), "Undo 3 Actions");
+
+        let (ctx, mut n) = (ctx(), 0);
+        frame(&ctx, &mut n, vec![], &mut a);
+        let arrow = ctx.read_response(undo_list_button_id()).unwrap();
+        let popup = egui::Popup::default_response_id(&arrow);
+        click(&ctx, &mut n, arrow.rect.center(), &mut a);
+        assert!(egui::Popup::is_id_open(&ctx, popup), "the arrow opens the Undo list");
+        frame(&ctx, &mut n, vec![], &mut a);
+        for i in 0..4 {
+            assert!(ctx.read_response(undo_list_row_id(i)).is_some(), "row {i} is drawn");
+        }
+        assert!(ctx.read_response(undo_list_row_id(4)).is_none(), "one row per step");
+        // The list sits at the bar's right end now (owner, 2026-11-18): egui moves it once to keep
+        // it on screen, so it is read after it settled.
+        frame(&ctx, &mut n, vec![], &mut a);
+        let third = ctx.read_response(undo_list_row_id(2)).unwrap();
+        click(&ctx, &mut n, third.rect.center(), &mut a);
+        assert_eq!(a.session.undo_history(), ["Typing"], "three steps undone in one go");
+        assert_eq!(a.session.doc.plain_text(wordcraft_doc::StoryRef::Body), "Hello");
+        frame(&ctx, &mut n, vec![], &mut a);
+        assert!(!egui::Popup::is_id_open(&ctx, popup), "the list closes");
+    }
+
+    #[test]
+    fn mac_title_bar_centres_and_clears_the_traffic_lights() {
+        // The lights are centred in the bar, and content keeps the same gap after them.
+        let margin = (MAC_TITLE_BAR - MAC_LIGHT) / 2.0;
+        let lights_end = MAC_LIGHTS_LEFT + 2.0 * MAC_LIGHT_PITCH + MAC_LIGHT;
+        assert_eq!(MAC_CONTENT_LEFT - lights_end, margin);
+        // `egui::Margin` is in `i8`.
+        assert!(MAC_CONTENT_LEFT <= f32::from(i8::MAX));
+    }
+
+    #[test]
+    fn mac_title_bar_follows_the_measured_lights() {
+        // The standard lights give the standard bar.
+        let lights_end = MAC_LIGHTS_LEFT + 2.0 * MAC_LIGHT_PITCH + MAC_LIGHT;
+        assert_eq!(MacTitleBar::around_lights(lights_end, MAC_TITLE_BAR / 2.0, MAC_LIGHT), MacTitleBar::default());
+        // Larger, lower lights (macOS 26): a taller bar, and content clear of the green button.
+        let bar = MacTitleBar::around_lights(78.0, 18.0, 14.0);
+        assert_eq!(bar.height, 36.0);
+        assert_eq!(bar.content_left, 89.0);
+        // Never tighter than the standard layout.
+        assert_eq!(MacTitleBar::around_lights(40.0, 10.0, 12.0), MacTitleBar::default());
+    }
+}

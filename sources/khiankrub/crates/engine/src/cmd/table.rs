@@ -1,0 +1,1745 @@
+//! Table Design and Table Layout tabs.
+
+use serde_json::{Value, json};
+use wordcraft_doc::collate::{SortKey, sort_key};
+use wordcraft_doc::locale_number::parse_number;
+use wordcraft_doc::props::{Align, Border, BorderStyle, Borders, HeightRule, Rgb, TextDirection, VAlign};
+use wordcraft_doc::{Block, Document, Paragraph, Path, Pos, RevisionKind, StoryRef, Table, para_block};
+
+use super::sel_result;
+use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
+
+fn in_table(s: &Session) -> Option<&'static str> {
+    if s.sel.focus.path.cell().is_some() { None } else { Some("the cursor isn't in a table") }
+}
+
+pub fn specs() -> Vec<CommandSpec> {
+    let t = |c: CommandSpec| c.when(in_table);
+    vec![
+        t(CommandSpec::new("table.insertRowAbove", "Insert Above", "Table Layout › Rows & Columns", |s, _| row(s, false))),
+        t(CommandSpec::new("table.insertRowBelow", "Insert Below", "Table Layout › Rows & Columns", |s, _| row(s, true))),
+        t(CommandSpec::new("table.insertColumnLeft", "Insert Left", "Table Layout › Rows & Columns", |s, _| col(s, false))),
+        t(CommandSpec::new("table.insertColumnRight", "Insert Right", "Table Layout › Rows & Columns", |s, _| col(s, true))),
+        t(CommandSpec::new("table.deleteRow", "Delete Rows", "Table Layout › Rows & Columns › Delete", del_row)),
+        t(CommandSpec::new("table.deleteColumn", "Delete Columns", "Table Layout › Rows & Columns › Delete", del_col)),
+        t(CommandSpec::new("table.deleteTable", "Delete Table", "Table Layout › Rows & Columns › Delete", del_table)),
+        t(CommandSpec::new("table.deleteCells", "Delete Cells", "Table Layout › Rows & Columns › Delete", |s, _| {
+            let (tp, r, c) = cell(s)?;
+            let story = s.sel.focus.story;
+            // A row's last cell stays.
+            if !s.doc.table(story, &tp).and_then(|t| t.rows.get(r)).is_some_and(|row| row.cells.len() > 1 && c < row.cells.len()) {
+                return fix_caret(s, &tp, r, 0);
+            }
+            let spans = text_spans(s, story, &[cell_prefix(&tp, r, c)]);
+            if let Some(done) = guard_delete(s, &spans)? {
+                return Ok(done);
+            }
+            if let Some(row) = s.doc.table_mut(story, &tp)?.rows.get_mut(r)
+                && c < row.cells.len()
+            {
+                row.cells.remove(c);
+            }
+            fix_caret(s, &tp, r, 0)
+        })),
+        t(CommandSpec::new("table.merge", "Merge Cells", "Table Layout › Merge", merge)),
+        t(CommandSpec::new("table.split", "Split Cells", "Table Layout › Merge", |s, v| {
+            let n = p::u64(v, "columns").unwrap_or(2).clamp(1, 63) as usize;
+            let (tp, r, c) = cell(s)?;
+            s.doc.table_mut(s.sel.focus.story, &tp)?.split_cell(r, c, n);
+            fix_caret(s, &tp, r, c)
+        })
+        .params(r#"{"columns"?: n}"#)),
+        t(CommandSpec::new("table.splitTable", "Split Table", "Table Layout › Merge", split_table)),
+        t(CommandSpec::new("table.style", "Table Styles", "Table Design › Table Styles", |s, v| {
+            let st = p::req_str(v, "style")?;
+            let id = super::table_style::table_style_id(s, st).ok_or_else(|| CmdError::Params(format!("no table style `{st}`")))?;
+            with_table(s, |t| t.props.style = Some(id.clone()))
+        })
+        .params(r#"{"style": string}"#)),
+        t(CommandSpec::new("table.look", "Table Style Options", "Table Design › Table Style Options", |s, v| {
+            let set = |k: &str, cur: bool| p::bool(v, k).unwrap_or(cur);
+            with_table(s, |t| {
+                let l = &mut t.props.look;
+                l.header_row = set("headerRow", l.header_row);
+                l.total_row = set("totalRow", l.total_row);
+                l.banded_rows = set("bandedRows", l.banded_rows);
+                l.first_column = set("firstColumn", l.first_column);
+                l.last_column = set("lastColumn", l.last_column);
+                l.banded_columns = set("bandedColumns", l.banded_columns);
+            })
+        })
+        .params(
+            r#"{"headerRow"?: bool, "totalRow"?: bool, "bandedRows"?: bool, "firstColumn"?: bool, "lastColumn"?: bool, "bandedColumns"?: bool}"#,
+        )),
+        t(CommandSpec::new("table.shading", "Shading", "Table Design › Table Styles", |s, v| {
+            let c = p::str(v, "color").and_then(Rgb::parse);
+            with_cells(s, |cl| cl.props.shading = c)
+        })
+        .params(r#"{"color": "RRGGBB" | null}"#)),
+        t(CommandSpec::new("table.borders", "Borders", "Table Design › Borders", borders)
+            .params(r#"{"kind": "all|outside|inside|none|top|bottom|left|right|insideH|insideV|diagDown|diagUp", "width"?: pt, "color"?: "RRGGBB", "style"?: "single|dashed|dotted|double|thick|dotDash|triple|wave", "scope"?: "selection|table"} (the selected cells' edges, or with scope `table` the whole table's lines whatever is selected)"#)),
+        t(CommandSpec::new("table.cellAlign", "Alignment", "Table Layout › Alignment", |s, v| {
+            let (h, va) = match p::str(v, "value").unwrap_or("topLeft") {
+                "topLeft" => (Align::Left, VAlign::Top),
+                "topCenter" => (Align::Center, VAlign::Top),
+                "topRight" => (Align::Right, VAlign::Top),
+                "centerLeft" => (Align::Left, VAlign::Center),
+                "center" => (Align::Center, VAlign::Center),
+                "centerRight" => (Align::Right, VAlign::Center),
+                "bottomLeft" => (Align::Left, VAlign::Bottom),
+                "bottomCenter" => (Align::Center, VAlign::Bottom),
+                "bottomRight" => (Align::Right, VAlign::Bottom),
+                x => return Err(CmdError::Params(format!("unknown alignment `{x}`"))),
+            };
+            with_cells(s, |cl| {
+                cl.props.valign = Some(va);
+                for b in &mut cl.blocks {
+                    if let Block::Para(p) = std::sync::Arc::make_mut(b) {
+                        p.props.align = Some(h);
+                        p.touch();
+                    }
+                }
+            })
+        })
+        .params(r#"{"value": "topLeft|topCenter|…|bottomRight"}"#)),
+        t(CommandSpec::new("table.textDirection", "Text Direction", "Table Layout › Alignment", text_direction)
+            .params(r#"{"value"?: "horizontal|down|up"} (default: the next direction after the caret cell's, like Word's button)"#)),
+        t(CommandSpec::new("table.autofit", "AutoFit", "Table Layout › Cell Size", autofit).params(r#"{"mode": "contents|window|fixed"}"#)),
+        t(CommandSpec::new("table.distributeColumns", "Distribute Columns", "Table Layout › Cell Size", |s, _| {
+            with_table(s, |t| {
+                let total: f32 = t.grid.iter().sum();
+                let n = t.grid.len().max(1) as f32;
+                t.grid.iter_mut().for_each(|g| *g = total / n);
+                sync_cell_widths(t);
+            })
+        })),
+        t(CommandSpec::new("table.distributeRows", "Distribute Rows", "Table Layout › Cell Size", |s, _| {
+            with_table(s, |t| {
+                let h = t.rows.iter().filter_map(|r| r.props.height).fold(0.0f32, f32::max).max(18.0);
+                for r in &mut t.rows {
+                    r.props.height = Some(h);
+                }
+            })
+        })),
+        t(CommandSpec::new("table.columnWidth", "Table Column Width", "Table Layout › Cell Size", |s, v| {
+            let w = p::req_f32(v, "width")?.clamp(6.0, 1584.0);
+            let cells = selected_cells(s);
+            with_table(s, |t| {
+                let (old, pct) = (t.grid.clone(), t.props.width_pct);
+                set_column_widths(t, &cells, w);
+                keep_fit(t, pct, &old);
+            })
+        })
+        .params(
+            r#"{"width": pt} (every column the selection covers, the caret cell's without one; the table's preferred width is cleared so the columns get exactly this)"#,
+        )),
+        t(CommandSpec::new("table.rowHeight", "Table Row Height", "Table Layout › Cell Size", |s, v| {
+            let h = p::req_f32(v, "height")?.clamp(1.0, 1584.0);
+            let rule = match p::str(v, "rule") {
+                None | Some("atLeast") => HeightRule::AtLeast,
+                Some("exact") => HeightRule::Exact,
+                Some(x) => return Err(CmdError::Params(format!("unknown height rule `{x}`"))),
+            };
+            let mut rows: Vec<usize> = selected_cells(s).into_iter().map(|(r, _)| r).collect();
+            rows.dedup();
+            with_table(s, |t| {
+                for r in &rows {
+                    if let Some(row) = t.rows.get_mut(*r) {
+                        row.props.height = Some(h);
+                        row.props.height_rule = rule;
+                    }
+                }
+            })
+        })
+        .params(r#"{"height": pt, "rule"?: "atLeast|exact"} (every row the selection covers, the caret's without one)"#)),
+        t(CommandSpec::new("table.repeatHeader", "Repeat Header Rows", "Table Layout › Data", |s, v| {
+            let (_, r, _) = cell(s)?;
+            let on = p::bool(v, "value");
+            with_table(s, |t| {
+                if let Some(row) = t.rows.get_mut(r) {
+                    row.props.header = on.unwrap_or(!row.props.header);
+                }
+            })
+        })),
+        // Table Properties › Alt Text: the title (`w:tblCaption`) and description (`w:tblDescription`).
+        t(CommandSpec::new("table.altText", "Alt Text", "Table Layout › Table › Properties", |s, v| {
+            let (title, text) = (p::str(v, "title"), p::str(v, "text"));
+            if title.is_none() && text.is_none() {
+                return Err(CmdError::Params("`text` or `title` (string) is required".into()));
+            }
+            let set = |x: Option<&str>, cur: &Option<String>| match x {
+                Some(x) if x.trim().is_empty() => None,
+                Some(x) => Some(wordcraft_doc::para::cap_alt(x)),
+                None => cur.clone(),
+            };
+            with_table(s, |t| {
+                t.props.caption = set(title, &t.props.caption);
+                t.props.description = set(text, &t.props.description);
+            })
+        })
+        .params(r#"{"text"?: string, "title"?: string} (empty clears)"#)),
+        t(CommandSpec::new("table.sort", "Sort", "Table Layout › Data", sort_table)
+            .params(r#"{"column"?: n, "descending"?: bool, "header"?: bool}"#)),
+        t(CommandSpec::new("table.toText", "Convert to Text", "Table Layout › Data", to_text).params(r#"{"separator"?: "tab|comma|paragraph"}"#)),
+        t(CommandSpec::new("table.formula", "Formula", "Table Layout › Data", formula).params(r#"{"formula"?: "=SUM(ABOVE)"}"#)),
+        t(CommandSpec::new("table.selectTable", "Select Table", "Table Layout › Table › Select", |s, _| {
+            let (tp, _, _) = cell(s)?;
+            select_cells(s, &tp, None)
+        })
+        .pure()),
+        t(CommandSpec::new("table.selectRow", "Select Row", "Table Layout › Table › Select", |s, _| {
+            let (tp, r, _) = cell(s)?;
+            select_cells(s, &tp, Some((r, None)))
+        })
+        .pure()),
+        t(CommandSpec::new("table.selectColumn", "Select Column", "Table Layout › Table › Select", select_column).pure()),
+        t(CommandSpec::new("table.selectCell", "Select Cell", "Table Layout › Table › Select", |s, _| {
+            let (tp, r, c) = cell(s)?;
+            select_cells(s, &tp, Some((r, Some(c))))
+        })
+        .pure()),
+        t(CommandSpec::new("table.rtl", "Right-to-Left Table", "Table Layout › Table", |s, v| {
+            let (tp, _, _) = cell(s)?;
+            let on = match p::bool(v, "value") {
+                Some(b) => b,
+                None => !s.doc.table(s.sel.focus.story, &tp).is_some_and(|t| t.props.bidi_visual),
+            };
+            with_table(s, |t| t.props.bidi_visual = on)
+        })
+        .params(r#"{"value"?: bool} (true: the first column stands at the right; without a value it toggles)"#)),
+        t(CommandSpec::new("table.properties", "Properties", "Table Layout › Table", properties).params(
+            r#"{"align"?: "left|center|right", "rtl"?: bool, "width"?: pt|null, "widthPct"?: percent, "indent"?: pt, "rowHeight"?: pt|null, "rowHeightRule"?: "atLeast|exact", "allowBreak"?: bool, "headerRow"?: bool, "columnWidth"?: pt, "columnWidths"?: [pt] (every grid column, in order), "keepWithNext"?: bool (every paragraph in the table keeps with the next one), "cellWidth"?: pt|null, "valign"?: "top|center|bottom", "cellMargins"?: {"top", "left", "bottom", "right" (pt)}, "background"?: {"cell"?: RGB|null, "row"?: RGB|null, "table"?: RGB|null}, "borders"?: Borders} (row, column and cell settings apply to the selected rows, columns and cells, or the caret's; without settings it returns the caret's current ones)"#,
+        )),
+        CommandSpec::new("table.fromText", "Convert Text to Table", "Insert › Tables", from_text).params(r#"{"separator"?: "tab|comma"}"#),
+        CommandSpec::new("table.quick", "Quick Tables", "Insert › Tables", quick_table).params(r#"{"kind"?: "calendar|tabular|matrix"}"#),
+    ]
+}
+
+/// Table Layout › AutoFit: Contents sizes the columns to their text, Window spreads them across
+/// the text column, Fixed keeps the widths as they are.
+fn autofit(s: &mut Session, v: &Value) -> CmdResult {
+    let mode = p::str(v, "mode").unwrap_or("window");
+    let (tp, _, _) = cell(s)?;
+    let story = s.sel.focus.story;
+    let tw = super::page::sect(s).text_width();
+    match mode {
+        "fixed" => with_table(s, |t| t.props.fixed = true),
+        "contents" => {
+            let t = s.doc.table(story, &tp).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
+            let avail = (tw - t.props.indent.filter(|i| i.is_finite()).unwrap_or(0.0).max(0.0)).max(72.0);
+            let widths = wordcraft_layout::autofit_widths(&wordcraft_layout::measure_table_columns(&s.doc, t), avail);
+            with_table(s, |t| {
+                t.props.fixed = false;
+                t.props.width = None;
+                t.props.width_pct = None;
+                t.grid = widths.iter().map(|w| w.max(6.0)).collect();
+                sync_cell_widths(t);
+            })
+        }
+        _ => with_table(s, |t| {
+            t.props.fixed = false;
+            t.props.width_pct = Some(100.0);
+            let n = t.grid.len().max(1) as f32;
+            t.grid.iter_mut().for_each(|g| *g = tw / n);
+            sync_cell_widths(t);
+        }),
+    }
+}
+
+/// Give every cell the width of the grid columns it spans, so the cells' preferred widths
+/// (saved to .docx) agree with the grid.
+pub(crate) fn sync_cell_widths(t: &mut Table) {
+    let grid = t.grid.clone();
+    // Automatic columns stay automatic: they share what the fixed ones leave of the table.
+    let auto = t.auto_columns();
+    for row in &mut t.rows {
+        let mut g = 0usize;
+        for c in &mut row.cells {
+            let span = c.span();
+            let w: f32 = grid.get(g..g.saturating_add(span).min(grid.len())).unwrap_or(&[]).iter().sum();
+            if span == 1 && auto.get(g).copied().unwrap_or(false) {
+                c.props.width = None;
+            } else if w > 0.0 {
+                c.props.width = Some(w);
+            }
+            g += span;
+        }
+    }
+}
+
+/// After some columns of `t` got new widths (`old`: the grid before), a table that fit the window
+/// (`pct`, its percentage width before) still does: the columns that kept their widths share the
+/// difference in proportion, or the automatic columns take it, and the percentage stays. Without
+/// such columns (all changed) or room for them, the table keeps the new widths as they are.
+pub(crate) fn keep_fit(t: &mut Table, pct: Option<f32>, old: &[f32]) {
+    let Some(pct) = pct.filter(|p| *p > 0.0) else { return };
+    if t.grid.len() != old.len() {
+        return;
+    }
+    let total: f32 = old.iter().sum();
+    if t.auto_columns().iter().any(|a| *a) {
+        t.props.width = None;
+        t.props.width_pct = Some(pct);
+        return;
+    }
+    let changed: Vec<bool> = t.grid.iter().zip(old).map(|(a, b)| (a - b).abs() > 0.01).collect();
+    let set: f32 = t.grid.iter().zip(&changed).filter(|(_, c)| **c).map(|(w, _)| *w).sum();
+    let others: f32 = t.grid.iter().zip(&changed).filter(|(_, c)| !**c).map(|(w, _)| *w).sum();
+    let count = changed.iter().filter(|c| !**c).count() as f32;
+    let rest = total - set;
+    if count == 0.0 || others <= 0.0 || rest < 6.0 * count {
+        return;
+    }
+    for (w, c) in t.grid.iter_mut().zip(&changed) {
+        if !*c {
+            *w *= rest / others;
+        }
+    }
+    t.props.width = None;
+    t.props.width_pct = Some(pct);
+    sync_cell_widths(t);
+}
+
+/// Set the width of the grid column cell `c` of row `r` starts in. The table's preferred width
+/// goes, so the layout doesn't scale the column back.
+/// Give every grid column the `cells` (row, cell) pairs touch the width `w`.
+fn set_column_widths(t: &mut Table, cells: &[(usize, usize)], w: f32) {
+    let mut cols: Vec<usize> = cells.iter().map(|&(r, c)| t.grid_col(r, c)).collect();
+    cols.sort_unstable();
+    cols.dedup();
+    let mut any = false;
+    for g in cols {
+        if let Some(x) = t.grid.get_mut(g) {
+            *x = w;
+            any = true;
+        }
+    }
+    if any {
+        t.props.width = None;
+        t.props.width_pct = None;
+        sync_cell_widths(t);
+    }
+}
+
+/// Every grid column's width, `None` making it automatic ([`Table::auto_columns`]): its single
+/// cells lose their preferred width and it keeps its grid width as its share until the table is
+/// laid out. A table with automatic columns and no width of its own takes the window's.
+fn set_column_widths_or_auto(t: &mut Table, widths: &[Option<f32>]) {
+    for (g, w) in widths.iter().enumerate() {
+        if let (Some(w), Some(x)) = (w, t.grid.get_mut(g)) {
+            *x = *w;
+        }
+    }
+    let autos: Vec<usize> = widths.iter().enumerate().filter(|(_, w)| w.is_none()).map(|(g, _)| g).collect();
+    let mut cleared = false;
+    for r in 0..t.rows.len() {
+        for &g in &autos {
+            if let Some(c) = t.cell_at_grid(r, g)
+                && t.grid_col(r, c) == g
+                && let Some(cell) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c))
+                && cell.span() == 1
+            {
+                cell.props.width = None;
+                cell.props.width_pct = None;
+                cleared = true;
+            }
+        }
+    }
+    // Cells whose column got a width keep it explicitly, so the automatic ones are told apart.
+    for r in 0..t.rows.len() {
+        for (g, w) in widths.iter().enumerate() {
+            if let (Some(w), Some(c)) = (w, t.cell_at_grid(r, g))
+                && t.grid_col(r, c) == g
+                && let Some(cell) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c))
+                && cell.span() == 1
+            {
+                cell.props.width = Some(*w);
+                cell.props.width_pct = None;
+            }
+        }
+    }
+    let has_auto = t.auto_columns().iter().any(|a| *a);
+    if cleared && has_auto {
+        if t.props.width.is_none() && t.props.width_pct.is_none() {
+            t.props.width_pct = Some(100.0);
+        }
+    } else {
+        t.props.width = None;
+        t.props.width_pct = None;
+        sync_cell_widths(t);
+    }
+}
+
+/// Table Properties: table, row, column and cell settings in one undoable step. Row, column and
+/// cell settings apply to the selected rows, columns and cells, as in Word, and to the caret's
+/// when nothing is selected (#4857). Without any setting it returns the caret's current values.
+fn properties(s: &mut Session, v: &Value) -> CmdResult {
+    let (tp, r, c) = cell(s)?;
+    let keys = [
+        "align",
+        "rtl",
+        "width",
+        "widthPct",
+        "indent",
+        "rowHeight",
+        "rowHeightRule",
+        "allowBreak",
+        "headerRow",
+        "columnWidth",
+        "columnWidths",
+        "keepWithNext",
+        "cellWidth",
+        "valign",
+        "cellMargins",
+        "background",
+        "borders",
+    ];
+    if !keys.iter().any(|k| v.get(*k).is_some()) {
+        let t = s.doc.table(s.sel.focus.story, &tp).cloned().unwrap_or_default();
+        let mut out = serde_json::to_value(&t.props).unwrap_or(Value::Null);
+        if let Some(o) = out.as_object_mut() {
+            o.insert("columnWidths".into(), json!(t.grid));
+            o.insert("keepWithNext".into(), json!(keeps_with_next(&t)));
+        }
+        let row = t.rows.get(r);
+        let cl = row.and_then(|x| x.cells.get(c));
+        if let Some(o) = out.as_object_mut() {
+            o.insert("row".into(), row.map(|x| serde_json::to_value(&x.props).unwrap_or(Value::Null)).unwrap_or(Value::Null));
+            o.insert("columnWidth".into(), t.grid.get(t.grid_col(r, c)).map_or(Value::Null, |w| json!(w)));
+            o.insert("cell".into(), cl.map(|x| serde_json::to_value(&x.props).unwrap_or(Value::Null)).unwrap_or(Value::Null));
+        }
+        return Ok(out);
+    }
+    let align = match p::str(v, "align") {
+        None => None,
+        Some("left") => Some(Align::Left),
+        Some("center") => Some(Align::Center),
+        Some("right") => Some(Align::Right),
+        Some(x) => return Err(CmdError::Params(format!("unknown table alignment `{x}`"))),
+    };
+    let rule = match p::str(v, "rowHeightRule") {
+        None => None,
+        Some("atLeast") => Some(HeightRule::AtLeast),
+        Some("exact") => Some(HeightRule::Exact),
+        Some(x) => return Err(CmdError::Params(format!("unknown height rule `{x}`"))),
+    };
+    let valign = match p::str(v, "valign") {
+        None => None,
+        Some("top") => Some(VAlign::Top),
+        Some("center") => Some(VAlign::Center),
+        Some("bottom") => Some(VAlign::Bottom),
+        Some(x) => return Err(CmdError::Params(format!("unknown vertical alignment `{x}`"))),
+    };
+    // `null` clears a preferred size (automatic); a number sets it.
+    let size = |k: &str, lo: f32, hi: f32| -> Option<Option<f32>> {
+        match v.get(k)? {
+            Value::Null => Some(None),
+            x => x.as_f64().map(|f| f as f32).filter(|f| f.is_finite()).map(|f| Some(f.clamp(lo, hi))),
+        }
+    };
+    let width = size("width", 6.0, 1584.0);
+    let width_pct = p::f32(v, "widthPct").map(|x| x.clamp(1.0, 100.0));
+    let indent = p::f32(v, "indent").map(|x| x.clamp(-1584.0, 1584.0));
+    let row_height = size("rowHeight", 1.0, 1584.0);
+    let allow_break = p::bool(v, "allowBreak");
+    let header = p::bool(v, "headerRow");
+    let column_width = p::f32(v, "columnWidth").map(|x| x.clamp(6.0, 1584.0));
+    let cell_width = size("cellWidth", 6.0, 1584.0);
+    let keep_with_next = p::bool(v, "keepWithNext");
+    // A width per grid column; `null` makes that column automatic (it takes what the others
+    // leave of the table's width).
+    let column_widths: Option<Vec<Option<f32>>> = match v.get("columnWidths") {
+        None => None,
+        Some(Value::Array(a)) => Some(
+            a.iter()
+                .map(|x| match x {
+                    Value::Null => Some(None),
+                    x => x.as_f64().map(|f| f as f32).filter(|f| f.is_finite()).map(|f| Some(f.clamp(6.0, 1584.0))),
+                })
+                .collect::<Option<Vec<Option<f32>>>>()
+                .ok_or_else(|| CmdError::Params("columnWidths must be numbers or null".into()))?,
+        ),
+        Some(_) => return Err(CmdError::Params("columnWidths must be an array".into())),
+    };
+    if let Some(w) = &column_widths {
+        let n = s.doc.table(s.sel.focus.story, &tp).map_or(0, |t| t.grid.len());
+        if w.len() != n {
+            return Err(CmdError::Params(format!("columnWidths needs {n} widths, not {}", w.len())));
+        }
+    }
+    let rtl = p::bool(v, "rtl");
+    let background = v.get("background");
+    if background.is_some_and(|value| !value.is_object()) {
+        return Err(CmdError::Params("background must be an object".into()));
+    }
+    let color = |key: &str| -> Result<Option<Option<wordcraft_doc::Rgb>>, CmdError> {
+        let Some(value) = background.and_then(|b| b.get(key)) else { return Ok(None) };
+        if value.is_null() {
+            return Ok(Some(None));
+        }
+        let rgb =
+            value.as_str().and_then(wordcraft_doc::Rgb::parse).ok_or_else(|| CmdError::Params(format!("invalid background color for {key}")))?;
+        Ok(Some(Some(rgb)))
+    };
+    let (table_background, row_background, cell_background) = (color("table")?, color("row")?, color("cell")?);
+    let borders: Option<wordcraft_doc::props::Borders> = v
+        .get("borders")
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|e| CmdError::Params(format!("invalid table borders: {e}")))?;
+    let borders = borders.map(|mut b| {
+        for side in [&mut b.top, &mut b.bottom, &mut b.left, &mut b.right, &mut b.between, &mut b.inside_v].into_iter().flatten() {
+            side.width = if side.width.is_finite() { side.width.clamp(0.0, 96.0) } else { 0.0 };
+            side.space = if side.space.is_finite() { side.space.clamp(0.0, 31.0) } else { 0.0 };
+        }
+        b
+    });
+    // The table's default cell margins: `{"top", "left", "bottom", "right"}` in points.
+    let margins = v.get("cellMargins").filter(|m| m.is_object()).map(|m| {
+        [p::f32(m, "top").unwrap_or(0.0), p::f32(m, "left").unwrap_or(5.4), p::f32(m, "bottom").unwrap_or(0.0), p::f32(m, "right").unwrap_or(5.4)]
+            .map(|x| if x.is_finite() { x.clamp(0.0, 144.0) } else { 0.0 })
+    });
+    // The selected cells (a whole table, rows, a column…), else the caret's.
+    let cells = Some(selected_cells(s)).filter(|c| !c.is_empty()).unwrap_or_else(|| vec![(r, c)]);
+    let mut rows: Vec<usize> = cells.iter().map(|&(r, _)| r).collect();
+    rows.sort_unstable();
+    rows.dedup();
+    with_table(s, |t| {
+        if let Some(borders) = borders {
+            t.props.borders = Some(borders);
+        }
+        if let Some(color) = table_background {
+            t.props.shading = color;
+        }
+        if let Some(m) = margins {
+            t.props.cell_margins = Some(m);
+        }
+        if let Some(a) = align {
+            t.props.align = Some(a);
+        }
+        if let Some(on) = rtl {
+            t.props.bidi_visual = on;
+        }
+        if let Some(i) = indent {
+            t.props.indent = Some(i);
+        }
+        let (old_grid, old_pct) = (t.grid.clone(), t.props.width_pct);
+        if let Some(cw) = column_width {
+            set_column_widths(t, &cells, cw);
+            keep_fit(t, old_pct, &old_grid);
+        }
+        if let Some(widths) = &column_widths {
+            set_column_widths_or_auto(t, widths);
+            keep_fit(t, old_pct, &old_grid);
+        }
+        if let Some(on) = keep_with_next {
+            set_keep_with_next(t, on);
+        }
+        if let Some(w) = width {
+            t.props.width = w;
+            t.props.width_pct = None;
+        }
+        if let Some(pct) = width_pct {
+            t.props.width_pct = Some(pct);
+        }
+        for &r in &rows {
+            let Some(row) = t.rows.get_mut(r) else { continue };
+            if let Some(color) = row_background {
+                for cell in &mut row.cells {
+                    cell.props.shading = color;
+                }
+            }
+            if let Some(h) = row_height {
+                row.props.height = h;
+                row.props.height_rule = if h.is_some() { rule.unwrap_or(HeightRule::AtLeast) } else { HeightRule::Auto };
+            } else if let Some(rule) = rule
+                && row.props.height.is_some()
+            {
+                row.props.height_rule = rule;
+            }
+            if let Some(b) = allow_break {
+                row.props.cant_split = !b;
+            }
+            if let Some(h) = header {
+                row.props.header = h;
+            }
+        }
+        for &(r, c) in &cells {
+            let Some(cl) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c)) else { continue };
+            if let Some(color) = cell_background {
+                cl.props.shading = color;
+            }
+            if let Some(w) = cell_width {
+                cl.props.width = w;
+            }
+            if let Some(va) = valign {
+                cl.props.valign = Some(va);
+            }
+        }
+    })
+}
+
+/// Whether every paragraph in the table's cells keeps with the next one (the table then moves
+/// to the next page with what follows it, as Word's "Keep with next paragraph").
+fn keeps_with_next(t: &Table) -> bool {
+    let mut any = false;
+    let all = t.rows.iter().flat_map(|r| &r.cells).flat_map(|c| &c.blocks).filter_map(|b| b.as_para()).all(|p| {
+        any = true;
+        p.props.keep_next == Some(true)
+    });
+    any && all
+}
+
+/// Give every paragraph in the table's cells (not those of nested tables) Keep with Next.
+fn set_keep_with_next(t: &mut Table, on: bool) {
+    for cell in t.rows.iter_mut().flat_map(|r| &mut r.cells) {
+        for block in &mut cell.blocks {
+            if let wordcraft_doc::Block::Para(p) = std::sync::Arc::make_mut(block) {
+                p.props.keep_next = if on { Some(true) } else { None };
+            }
+        }
+    }
+}
+
+fn cell(s: &Session) -> Result<(Path, usize, usize), CmdError> {
+    s.sel.focus.path.cell().ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))
+}
+
+fn with_table(s: &mut Session, f: impl Fn(&mut Table)) -> CmdResult {
+    let (tp, _, _) = cell(s)?;
+    let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
+    f(t);
+    touch_cells(s, &tp)?;
+    sel_result(s)
+}
+
+/// Selected cells: (row, cell) pairs covered by the selection (at least the caret's cell).
+fn selected_cells(s: &Session) -> Vec<(usize, usize)> {
+    // Whole cells selected (a column, say): just those, by grid column, so merged cells count.
+    if let Some(range) = s.cell_range()
+        && s.sel.focus.path.cell().is_some_and(|(tp, _, _)| tp == range.table)
+        && let Some(t) = s.doc.table(range.story, &range.table)
+    {
+        return range.cells(t);
+    }
+    let (a, b) = s.sel.ordered();
+    let (Some((ta, ra, ca)), Some((tb, rb, cb))) = (a.path.cell(), b.path.cell()) else { return Vec::new() };
+    if ta != tb {
+        return vec![(rb, cb)];
+    }
+    let (r0, r1) = (ra.min(rb), ra.max(rb));
+    let (c0, c1) = (ca.min(cb), ca.max(cb));
+    let mut v = Vec::new();
+    for r in r0..=r1 {
+        for c in c0..=c1 {
+            v.push((r, c));
+        }
+    }
+    v
+}
+
+fn with_cells(s: &mut Session, f: impl Fn(&mut wordcraft_doc::Cell)) -> CmdResult {
+    let (tp, _, _) = cell(s)?;
+    let cells = selected_cells(s);
+    let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
+    for (r, c) in cells {
+        if let Some(cl) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c)) {
+            f(cl);
+        }
+    }
+    touch_cells(s, &tp)?;
+    sel_result(s)
+}
+
+/// Table Layout › Text Direction: turn the selected cells' text. Without a value it cycles the
+/// caret cell's direction (horizontal → down → up) and gives every selected cell the result.
+pub(crate) fn text_direction(s: &mut Session, v: &Value) -> CmdResult {
+    let (tp, r, c) = cell(s)?;
+    let dir = match p::str(v, "value") {
+        Some("horizontal" | "lrTb") => TextDirection::Horizontal,
+        Some("down" | "tbRl") => TextDirection::Down,
+        Some("up" | "btLr") => TextDirection::Up,
+        Some(x) => return Err(CmdError::Params(format!("unknown text direction `{x}`"))),
+        None => {
+            let t = s.doc.table(s.sel.focus.story, &tp).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
+            t.rows.get(r).and_then(|row| row.cells.get(c)).map(|cl| cl.props.text_direction).unwrap_or_default().next()
+        }
+    };
+    with_cells(s, |cl| cl.props.text_direction = dir)
+}
+
+/// Bump the revision of every paragraph in a table (table style changes alter their layout).
+pub(crate) fn touch_cells(s: &mut Session, tp: &Path) -> Result<(), CmdError> {
+    let story = s.sel.focus.story;
+    let paths: Vec<Path> = s.doc.para_paths(story).into_iter().filter(|p| p.0.len() > tp.0.len() && p.0.starts_with(&tp.0)).collect();
+    for p in paths {
+        s.doc.para_mut(story, &p)?.touch();
+    }
+    Ok(())
+}
+
+fn fix_caret(s: &mut Session, tp: &Path, r: usize, c: usize) -> CmdResult {
+    let story = s.sel.focus.story;
+    let Some(t) = s.doc.table(story, tp) else {
+        s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: tp.clone(), off: 0 }));
+        return sel_result(s);
+    };
+    let r = r.min(t.rows.len().saturating_sub(1));
+    let c = c.min(t.rows.get(r).map(|x| x.cells.len().saturating_sub(1)).unwrap_or(0));
+    let mut path = tp.0.clone();
+    path.extend([r as u32, c as u32, 0]);
+    s.sel = Selection::caret(Pos { story, path: Path(path), off: 0 });
+    sel_result(s)
+}
+
+/// Insert Above / Below: rows like the caret's, as many as the selection spans; the caret goes into the first.
+pub(super) fn row(s: &mut Session, below: bool) -> CmdResult {
+    let (tp, r, c) = cell(s)?;
+    let cells = selected_cells(s);
+    let n = cells.iter().map(|x| x.0).collect::<std::collections::BTreeSet<_>>().len().max(1);
+    let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
+    for _ in 0..n {
+        t.insert_row(if below { r + 1 } else { r }, r);
+    }
+    fix_caret(s, &tp, if below { r + 1 } else { r }, c)
+}
+
+/// Insert Left / Right: a column beside the caret's cell; the caret goes into it.
+pub(super) fn col(s: &mut Session, right: bool) -> CmdResult {
+    let (tp, r, c) = cell(s)?;
+    let t = s.doc.table_mut(s.sel.focus.story, &tp)?;
+    let g = t.grid_col(r, c);
+    let span = t.rows.get(r).and_then(|x| x.cells.get(c)).map(|x| x.span()).unwrap_or(1);
+    t.insert_col(if right { g + span } else { g });
+    // Keep the table within its width: shrink all columns proportionally.
+    let total: f32 = t.grid.iter().sum();
+    let before: f32 = total - t.grid.get(if right { g + span } else { g }).copied().unwrap_or(0.0);
+    if before > 0.0 {
+        let k = before / total;
+        t.grid.iter_mut().for_each(|w| *w *= k);
+    }
+    fix_caret(s, &tp, r, if right { c + 1 } else { c })
+}
+
+fn del_row(s: &mut Session, _: &Value) -> CmdResult {
+    let (tp, r, _) = cell(s)?;
+    let rows: std::collections::BTreeSet<usize> = selected_cells(s).into_iter().map(|x| x.0).collect();
+    let story = s.sel.focus.story;
+    if rows.len() >= s.doc.table(story, &tp).map_or(0, |t| t.rows.len()) {
+        return del_table(s, &Value::Null);
+    }
+    let prefixes: Vec<Vec<u32>> = rows.iter().map(|rr| tp.0.iter().copied().chain([*rr as u32]).collect()).collect();
+    let spans = text_spans(s, story, &prefixes);
+    if let Some(done) = guard_delete(s, &spans)? {
+        return Ok(done);
+    }
+    let t = s.doc.table_mut(story, &tp)?;
+    for rr in rows.iter().rev() {
+        t.delete_row(*rr);
+    }
+    fix_caret(s, &tp, r, 0)
+}
+
+fn del_col(s: &mut Session, _: &Value) -> CmdResult {
+    let (tp, r, c) = cell(s)?;
+    let cells = selected_cells(s);
+    let story = s.sel.focus.story;
+    let Some(t) = s.doc.table(story, &tp) else { return Err(CmdError::Failed("no table".into())) };
+    if t.grid.len() <= 1 {
+        return del_table(s, &Value::Null);
+    }
+    // Every grid column a selected cell covers goes (the caret's alone without a selection).
+    let mut cols = std::collections::BTreeSet::new();
+    for (rr, cc) in cells {
+        let g = t.grid_col(rr, cc);
+        let span = t.rows.get(rr).and_then(|x| x.cells.get(cc)).map_or(1, wordcraft_doc::Cell::span);
+        cols.extend(g..g.saturating_add(span).min(t.grid.len()));
+    }
+    if cols.is_empty() {
+        cols.insert(t.grid_col(r, c));
+    }
+    if cols.len() >= t.grid.len() {
+        return del_table(s, &Value::Null);
+    }
+    // The cells that go with those columns, and their text: those all of whose columns go
+    // (a merged cell that also spans a kept column just narrows, keeping its text).
+    let mut prefixes = Vec::new();
+    for (rr, row) in t.rows.iter().enumerate() {
+        for (cc, x) in row.cells.iter().enumerate() {
+            let g = t.grid_col(rr, cc);
+            let covered = g..g.saturating_add(x.span()).min(t.grid.len());
+            if !covered.is_empty() && covered.clone().all(|k| cols.contains(&k)) {
+                prefixes.push(cell_prefix(&tp, rr, cc));
+            }
+        }
+    }
+    let spans = text_spans(s, story, &prefixes);
+    if let Some(done) = guard_delete(s, &spans)? {
+        return Ok(done);
+    }
+    let t = s.doc.table_mut(story, &tp)?;
+    for g in cols.iter().rev() {
+        t.delete_col(*g);
+    }
+    // Rows left without cells are dropped; if that was every row, no table is left.
+    if t.rows.is_empty() {
+        return del_table(s, &Value::Null);
+    }
+    fix_caret(s, &tp, r, c.saturating_sub(1))
+}
+
+fn del_table(s: &mut Session, _: &Value) -> CmdResult {
+    let (tp, _, _) = cell(s)?;
+    delete_table_at(s, &tp)
+}
+
+/// The table the selection covers whole (Select Table, a drag over all of it), if it does (#1744).
+pub(in crate::cmd) fn selected_table(s: &Session) -> Option<Path> {
+    if let Some(r) = s.cell_range()
+        && let Some(t) = s.doc.table(r.story, &r.table)
+        && r.rows == (0, t.rows.len().saturating_sub(1))
+        && r.cols == (0, t.cols().saturating_sub(1))
+    {
+        return Some(r.table.clone());
+    }
+    let (a, b) = s.sel.ordered();
+    s.doc.whole_table(&a, &b)
+}
+
+/// Delete Table for the table at `tp` (in the selection's story): tracked when Track Changes is on.
+pub(in crate::cmd) fn delete_table_at(s: &mut Session, tp: &Path) -> CmdResult {
+    let tp = tp.clone();
+    let story = s.sel.focus.story;
+    let spans = text_spans(s, story, std::slice::from_ref(&tp.0));
+    if let Some(done) = guard_delete(s, &spans)? {
+        return Ok(done);
+    }
+    s.doc.remove_block(story, &tp)?;
+    s.sel = Selection::caret(s.doc.clamp(&Pos { story, path: tp, off: 0 }));
+    sel_result(s)
+}
+
+/// Clear the text of the cells `range` selects, leaving the cells (Cut of rows or cells, #1744);
+/// tracked when Track Changes is on. The caret goes to the first cell.
+pub(in crate::cmd) fn clear_range_cells(s: &mut Session, range: &crate::CellRange) -> Result<(), CmdError> {
+    let Some(t) = s.doc.table(range.story, &range.table) else { return Ok(()) };
+    // The cells Copy takes: columns widened over merged cells, as `Table::slice` does.
+    let (lo, hi, any) = t.slice_bounds(range.rows, range.cols);
+    let cells = if any { crate::CellRange { cols: (lo, hi.saturating_sub(1)), ..range.clone() }.cells(t) } else { Vec::new() };
+    let prefixes: Vec<Vec<u32>> = cells.into_iter().map(|(r, c)| cell_prefix(&range.table, r, c)).collect();
+    let spans = text_spans(s, range.story, &prefixes);
+    let first = spans.first().map(|(a, _)| a.clone());
+    if guard_delete(s, &spans)?.is_none() {
+        for (a, b) in spans.iter().rev() {
+            if a != b {
+                s.doc.delete_range(a, b)?;
+            }
+        }
+    }
+    s.column = None;
+    if let Some(a) = first {
+        s.sel = Selection::caret(s.doc.clamp(&a));
+    }
+    Ok(())
+}
+
+/// Paste copied cells into a table: with the caret in a cell (or cells selected), a fragment
+/// that is one table fills the existing cells from there, cell by cell by grid column, as Word
+/// overwrites cells, instead of nesting a new table in the cell. Cells past the table's last
+/// row or column are left out. Returns false (nothing done) when the paste isn't that.
+pub(in crate::cmd) fn paste_cells(s: &mut Session, frag: &wordcraft_doc::edit::Fragment) -> Result<bool, CmdError> {
+    use wordcraft_doc::props::VMerge;
+    if fill_selected_cells(s, frag)? {
+        return Ok(true);
+    }
+    let [Block::Table(src)] = frag.blocks.as_slice() else { return Ok(false) };
+    let story = s.sel.focus.story;
+    let start = match s.cell_range() {
+        Some(r) if r.story == story => Some((r.table.clone(), r.rows.0, r.cols.0)),
+        _ => s.sel.focus.path.cell().and_then(|(tp, r, c)| s.doc.table(story, &tp).map(|t| (tp.clone(), r, t.grid_col(r, c)))),
+    };
+    let Some((tp, r0, g0)) = start else { return Ok(false) };
+    // A selection reaching out of the cell's table pastes as usual.
+    if s.sel.anchor.story != story || s.sel.anchor.path.0.get(..tp.0.len()) != Some(tp.0.as_slice()) {
+        return Ok(false);
+    }
+    let Some(t) = s.doc.table(story, &tp) else { return Ok(false) };
+    let mut targets: Vec<(Vec<u32>, Vec<Block>)> = Vec::new();
+    for (i, row) in src.rows.iter().enumerate() {
+        let r = r0.saturating_add(i);
+        if r >= t.rows.len() {
+            break;
+        }
+        let mut g = g0;
+        for cell in &row.cells {
+            let at = g;
+            g = g.saturating_add(cell.span());
+            if cell.props.vmerge == VMerge::Continue {
+                continue;
+            }
+            let Some(c) = t.cell_at_grid(r, at) else { break };
+            let dest = t.rows.get(r).and_then(|x| x.cells.get(c));
+            let pre = cell_prefix(&tp, r, c);
+            // A cell merged down from above, or one already filled (a wider cell here), is skipped.
+            if dest.is_none_or(|d| d.props.vmerge == VMerge::Continue) || targets.iter().any(|(p, _)| *p == pre) {
+                continue;
+            }
+            targets.push((pre, cell.blocks.iter().map(|b| Block::clone(b)).collect()));
+        }
+    }
+    if targets.is_empty() {
+        return Ok(false);
+    }
+    fill_cells(s, story, targets, frag)
+}
+
+/// Text, or one copied cell, pasted over two or more selected cells goes into every one of them,
+/// replacing their text, as in Word (a text paste otherwise lands in the first cell only).
+/// Returns false (nothing done) when the paste isn't that.
+fn fill_selected_cells(s: &mut Session, frag: &wordcraft_doc::edit::Fragment) -> Result<bool, CmdError> {
+    use wordcraft_doc::props::VMerge;
+    let blocks: Vec<Block> = match frag.blocks.as_slice() {
+        [Block::Table(t)] => match t.rows.as_slice() {
+            [row] => match row.cells.as_slice() {
+                [cell] => cell.blocks.iter().map(|b| Block::clone(b)).collect(),
+                _ => return Ok(false),
+            },
+            _ => return Ok(false),
+        },
+        bs if !bs.is_empty() && bs.iter().all(|b| b.as_table().is_none()) => bs.to_vec(),
+        _ => return Ok(false),
+    };
+    let story = s.sel.focus.story;
+    let Some(range) = s.cell_range().filter(|r| r.story == story).cloned() else { return Ok(false) };
+    let Some(t) = s.doc.table(story, &range.table) else { return Ok(false) };
+    // Cells merged down from above belong to the cell they continue.
+    let targets: Vec<(Vec<u32>, Vec<Block>)> = range
+        .cells(t)
+        .into_iter()
+        .filter(|&(r, c)| t.rows.get(r).and_then(|x| x.cells.get(c)).is_some_and(|d| d.props.vmerge != VMerge::Continue))
+        .map(|(r, c)| (cell_prefix(&range.table, r, c), blocks.clone()))
+        .collect();
+    if targets.len() < 2 {
+        return Ok(false);
+    }
+    fill_cells(s, story, targets, frag)
+}
+
+/// Replace the text of each cell (by path prefix) with its blocks; the caret ends after the last.
+fn fill_cells(
+    s: &mut Session,
+    story: StoryRef,
+    targets: Vec<(Vec<u32>, Vec<Block>)>,
+    frag: &wordcraft_doc::edit::Fragment,
+) -> Result<bool, CmdError> {
+    let mut last = None;
+    for (pre, blocks) in targets {
+        // Each cell's paragraphs change only inside it, so the other cells' paths still hold.
+        let Some((a, b)) = text_spans(s, story, &[pre]).into_iter().next() else { continue };
+        s.column = None;
+        s.sel = Selection { anchor: a, focus: b };
+        super::paste::insert(s, wordcraft_doc::edit::Fragment { blocks, parts: frag.parts.clone() })?;
+        last = Some(s.sel.focus.clone());
+    }
+    s.column = None;
+    if let Some(p) = last {
+        s.sel = Selection::caret(p);
+    }
+    Ok(true)
+}
+
+/// The path prefix of cell (`r`, `c`) of the table at `tp`.
+fn cell_prefix(tp: &Path, r: usize, c: usize) -> Vec<u32> {
+    tp.0.iter().copied().chain([r as u32, c as u32]).collect()
+}
+
+/// The text under each path prefix (a cell, a row or a whole table): from its first paragraph's
+/// start to its last paragraph's end. Prefixes without paragraphs are left out.
+fn text_spans(s: &Session, story: StoryRef, prefixes: &[Vec<u32>]) -> Vec<(Pos, Pos)> {
+    let paths = s.doc.para_paths(story);
+    prefixes
+        .iter()
+        .filter_map(|pre| {
+            let mut inside = paths.iter().filter(|p| p.0.starts_with(pre));
+            let first = inside.next()?.clone();
+            let last = inside.next_back().cloned().unwrap_or_else(|| first.clone());
+            let end = s.doc.para(story, &last).map_or(0, Paragraph::len);
+            Some((Pos { story, path: first, off: 0 }, Pos { story, path: last, off: end }))
+        })
+        .collect()
+}
+
+/// Before a table deletion removes the text `spans`: refuse when that deletes a content control
+/// locked against deletion or edits content locked against editing (#1329). With Track Changes
+/// on, text not yet deleted is marked deleted instead and the structure stays (like Word deleting
+/// a table with tracking on; the model has no tracked row or column deletion), returning the
+/// result. With no text at all (an empty table, or one whose deletion was accepted) there is
+/// nothing for Reject All to restore and the structure goes as without tracking; with only text
+/// already marked deleted, nothing changes (removing it would lose what Reject All restores).
+fn guard_delete(s: &mut Session, spans: &[(Pos, Pos)]) -> Result<Option<Value>, CmdError> {
+    for (a, b) in spans {
+        super::controls::check_delete(s, a, b)?;
+    }
+    if !s.doc.settings.track_changes {
+        return Ok(None);
+    }
+    if !spans.iter().any(|(a, b)| has_text(s, a, b, true)) {
+        if spans.iter().any(|(a, b)| has_text(s, a, b, false)) {
+            let msg = "The table's text is already marked deleted; accept or reject the change first.";
+            s.status = msg.to_string();
+            return Err(CmdError::Failed(msg.to_string()));
+        }
+        return Ok(None);
+    }
+    let rid = super::new_revision(s, RevisionKind::Delete);
+    for (a, b) in spans.iter().rev() {
+        super::track_delete_as(s, a, b, rid)?;
+    }
+    if let Some((a, _)) = spans.first() {
+        s.sel = Selection::caret(s.doc.clamp(a));
+    }
+    sel_result(s).map(Some)
+}
+
+/// Whether `a..b` holds text: any text, or (`live`) text that isn't a tracked deletion.
+fn has_text(s: &Session, a: &Pos, b: &Pos, live: bool) -> bool {
+    s.doc.paths_between(a, b).iter().any(|path| {
+        let Some(p) = s.doc.para(a.story, path) else { return false };
+        let from = if *path == a.path { a.off } else { 0 };
+        let to = if *path == b.path { b.off } else { p.len() };
+        p.run_ranges().any(|(r, c)| (!live || c.del.is_none()) && r.end > from && r.start < to && !r.is_empty())
+    })
+}
+
+fn merge(s: &mut Session, _: &Value) -> CmdResult {
+    let (tp, _, _) = cell(s)?;
+    let cells = selected_cells(s);
+    if cells.len() < 2 {
+        return Err(CmdError::Failed("select two or more cells to merge".into()));
+    }
+    let story = s.sel.focus.story;
+    let (r0, r1) = (cells.iter().map(|x| x.0).min().unwrap_or(0), cells.iter().map(|x| x.0).max().unwrap_or(0));
+    let t = s.doc.table_mut(story, &tp)?;
+    let (g0, g1) = merge_cols(t, &cells, r0, r1);
+    t.merge(r0, r1, g0, g1);
+    let c0 = t.cell_at_grid(r0, g0).unwrap_or(0);
+    fix_caret(s, &tp, r0, c0)
+}
+
+/// The grid columns `g0..=g1` a merge of `cells` covers. Each cell's columns come from its own
+/// row: rows whose cells span differently (a cell merged across above the selection) have other
+/// cell indices for the same columns. The rectangle then widens until no cell of rows
+/// `r0..=r1` crosses its edges, so every row merges over the same columns.
+fn merge_cols(t: &Table, cells: &[(usize, usize)], r0: usize, r1: usize) -> (usize, usize) {
+    let span = |r: usize, c: usize| t.rows.get(r).and_then(|row| row.cells.get(c)).map_or(1, wordcraft_doc::Cell::span);
+    let mut g0 = cells.iter().map(|&(r, c)| t.grid_col(r, c)).min().unwrap_or(0);
+    let mut g1 = cells.iter().map(|&(r, c)| t.grid_col(r, c) + span(r, c) - 1).max().unwrap_or(0);
+    // Each pass only widens, and at most to the grid's width: it ends.
+    loop {
+        let (mut n0, mut n1) = (g0, g1);
+        for r in r0..=r1.min(t.rows.len().saturating_sub(1)) {
+            if let Some(c) = t.cell_at_grid(r, g0) {
+                n0 = n0.min(t.grid_col(r, c));
+            }
+            if let Some(c) = t.cell_at_grid(r, g1) {
+                n1 = n1.max(t.grid_col(r, c) + span(r, c) - 1);
+            }
+        }
+        if (n0, n1) == (g0, g1) {
+            return (g0, g1);
+        }
+        (g0, g1) = (n0, n1);
+    }
+}
+
+fn split_table(s: &mut Session, _: &Value) -> CmdResult {
+    let (tp, r, _) = cell(s)?;
+    if r == 0 {
+        return Err(CmdError::Failed("can't split at the first row".into()));
+    }
+    let story = s.sel.focus.story;
+    let t = s.doc.table_mut(story, &tp)?;
+    let tail_rows = t.rows.split_off(r);
+    // Content controls closing after the table now close after its second part.
+    let close = std::mem::take(&mut t.controls.close);
+    let controls = wordcraft_doc::ControlWrap { open: Vec::new(), close };
+    let tail = Table { props: t.props.clone(), grid: t.grid.clone(), rows: tail_rows, controls };
+    let after = tp.with_last(tp.last() + 1);
+    s.doc.insert_block(story, &after, Block::Para(Paragraph::new()))?;
+    s.doc.insert_block(story, &after.with_last(after.last() + 1), Block::Table(tail))?;
+    s.sel = Selection::caret(Pos { story, path: after, off: 0 });
+    sel_result(s)
+}
+
+/// The border a command's `style`, `width` and `color` describe (single 0.5 pt automatic by default).
+pub(crate) fn pen_border(v: &Value) -> Result<Border, CmdError> {
+    let w = p::f32(v, "width").unwrap_or(0.5);
+    let w = if w.is_finite() { w.clamp(0.25, 6.0) } else { 0.5 };
+    let color = p::str(v, "color").and_then(Rgb::parse);
+    let style = match p::str(v, "style") {
+        None => BorderStyle::Single,
+        Some("none") => BorderStyle::None,
+        Some(x) => match BorderStyle::from_ooxml(x) {
+            st if st.ooxml() == x => st,
+            _ => return Err(CmdError::Params(format!("unknown border style `{x}`"))),
+        },
+    };
+    Ok(Border { style, width: w, color, space: 0.0 })
+}
+
+fn borders(s: &mut Session, v: &Value) -> CmdResult {
+    let kind = p::str(v, "kind").unwrap_or("all");
+    let b = pen_border(v)?;
+    let whole_table = match p::str(v, "scope") {
+        None | Some("selection") => false,
+        Some("table") => true,
+        Some(x) => return Err(CmdError::Params(format!("`scope` is selection or table, not `{x}`"))),
+    };
+    let none = Border { style: BorderStyle::None, width: 0.0, color: None, space: 0.0 };
+    // The diagonals belong to the selected cells, and switch off when every one of them has it.
+    if let Some(down) = match kind {
+        "diagDown" => Some(true),
+        "diagUp" => Some(false),
+        _ => None,
+    } {
+        let (tp, _, _) = cell(s)?;
+        let cells = selected_cells(s);
+        let t = s.doc.table(s.sel.focus.story, &tp).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
+        let has = |cl: &wordcraft_doc::Cell| if down { cl.props.diag_down } else { cl.props.diag_up }.is_some_and(|b| b.is_visible());
+        let all_on = cells.iter().all(|(r, c)| t.rows.get(*r).and_then(|row| row.cells.get(*c)).is_some_and(has));
+        let set = if all_on { None } else { Some(b) };
+        return with_cells(s, |cl| if down { cl.props.diag_down = set } else { cl.props.diag_up = set });
+    }
+    // Some of the cells (or just the caret's): the edges of that selection, as Word does. The
+    // whole table selected sets the table's own borders.
+    let (tp, _, _) = cell(s)?;
+    let cells = selected_cells(s);
+    let t = s.doc.table(s.sel.focus.story, &tp).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
+    let total: usize = t.rows.iter().map(|r| r.cells.len()).sum();
+    if !whole_table && !cells.is_empty() && cells.len() < total {
+        return cell_borders(s, &tp, &cells, kind, b, none);
+    }
+    with_table(s, |t| {
+        let mut cur = t.props.borders.unwrap_or_default();
+        match kind {
+            "all" => cur = Borders::all(b),
+            "none" => cur = Borders::all(none),
+            "outside" => {
+                cur.top = Some(b);
+                cur.bottom = Some(b);
+                cur.left = Some(b);
+                cur.right = Some(b);
+                // The cleared inside sides must not fall back to the table style (Word writes nil).
+                cur.between = Some(none);
+                cur.inside_v = Some(none);
+            }
+            "inside" => {
+                cur.between = Some(b);
+                cur.inside_v = Some(b);
+                // The cleared outer sides must not fall back to the table style (Word writes nil).
+                cur.top = Some(none);
+                cur.bottom = Some(none);
+                cur.left = Some(none);
+                cur.right = Some(none);
+            }
+            "top" => cur.top = Some(b),
+            "bottom" => cur.bottom = Some(b),
+            "left" => cur.left = Some(b),
+            "right" => cur.right = Some(b),
+            "insideH" => cur.between = Some(b),
+            "insideV" => cur.inside_v = Some(b),
+            _ => {}
+        }
+        t.props.borders = Some(cur);
+        for r in &mut t.rows {
+            for c in &mut r.cells {
+                c.props.borders = None;
+                // No Border takes the diagonals off too; the other choices leave them.
+                if kind == "none" {
+                    c.props.diag_down = None;
+                    c.props.diag_up = None;
+                }
+            }
+        }
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+fn side_mut(b: &mut Borders, side: Side) -> &mut Option<Border> {
+    match side {
+        Side::Top => &mut b.top,
+        Side::Bottom => &mut b.bottom,
+        Side::Left => &mut b.left,
+        Side::Right => &mut b.right,
+    }
+}
+
+fn opposite(side: Side) -> Side {
+    match side {
+        Side::Top => Side::Bottom,
+        Side::Bottom => Side::Top,
+        Side::Left => Side::Right,
+        Side::Right => Side::Left,
+    }
+}
+
+/// Borders on part of a table (the selected `cells`, or the caret's one), as Word sets them:
+/// Top, Bottom, Left and Right the selection's outer edge on that side; Outside all its outer
+/// edges; Inside (and Inside Horizontal / Vertical) the edges between its cells; All and No
+/// Border every edge. A side choice whose edges all show already takes them off. The cell on the
+/// other side of an edge gets the same border, so an edge removed doesn't still show from there.
+fn cell_borders(s: &mut Session, tp: &wordcraft_doc::Path, cells: &[(usize, usize)], kind: &str, b: Border, none: Border) -> CmdResult {
+    let story = s.sel.focus.story;
+    let t = s.doc.table(story, tp).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
+    let selected: std::collections::HashSet<(usize, usize)> = cells.iter().copied().collect();
+    let tb = t.props.borders.unwrap_or_default();
+    let nrows = t.rows.len();
+    // The cells across `side` of cell (r, c): by grid column above and below, beside it in the row.
+    let across = |r: usize, c: usize, side: Side| -> Vec<(usize, usize)> {
+        let (g0, g1) = grid_cols(t, r, c);
+        let row = match side {
+            Side::Top => r.checked_sub(1),
+            Side::Bottom => Some(r + 1).filter(|n| *n < nrows),
+            Side::Left => return c.checked_sub(1).map(|p| vec![(r, p)]).unwrap_or_default(),
+            Side::Right => return t.rows.get(r).filter(|row| c + 1 < row.cells.len()).map(|_| vec![(r, c + 1)]).unwrap_or_default(),
+        };
+        let Some(n) = row else { return Vec::new() };
+        let mut v: Vec<(usize, usize)> = (g0..=g1).filter_map(|g| t.cell_at_grid(n, g)).map(|ci| (n, ci)).collect();
+        v.dedup();
+        v
+    };
+    // The border showing on a cell's side: its own, else the table's outer or inside one.
+    let shows = |r: usize, c: usize, side: Side| -> bool {
+        let own = t.rows.get(r).and_then(|row| row.cells.get(c)).and_then(|cl| cl.props.borders).and_then(|mut bs| *side_mut(&mut bs, side));
+        let edge = across(r, c, side).is_empty();
+        let table = match side {
+            Side::Top | Side::Bottom if edge => {
+                if side == Side::Top {
+                    tb.top
+                } else {
+                    tb.bottom
+                }
+            }
+            Side::Top | Side::Bottom => tb.between,
+            Side::Left if edge => tb.left,
+            Side::Right if edge => tb.right,
+            _ => tb.inside_v,
+        };
+        own.or(table).is_some_and(|x| x.is_visible())
+    };
+    let wanted = |side: Side, outer: bool| match kind {
+        "top" => outer && side == Side::Top,
+        "bottom" => outer && side == Side::Bottom,
+        "left" => outer && side == Side::Left,
+        "right" => outer && side == Side::Right,
+        "outside" => outer,
+        "inside" => !outer,
+        "insideH" => !outer && matches!(side, Side::Top | Side::Bottom),
+        "insideV" => !outer && matches!(side, Side::Left | Side::Right),
+        "all" | "none" => true,
+        _ => false,
+    };
+    let mut targets = Vec::new();
+    for &(r, c) in cells {
+        for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
+            let others = across(r, c, side);
+            let outer = others.is_empty() || others.iter().any(|o| !selected.contains(o));
+            if wanted(side, outer) {
+                targets.push((r, c, side, others));
+            }
+        }
+    }
+    let toggles = matches!(kind, "top" | "bottom" | "left" | "right" | "insideH" | "insideV");
+    let off = kind == "none" || (toggles && !targets.is_empty() && targets.iter().all(|(r, c, side, _)| shows(*r, *c, *side)));
+    let value = if off { none } else { b };
+    let t = s.doc.table_mut(story, tp)?;
+    let mut set = |r: usize, c: usize, side: Side| {
+        if let Some(cl) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c)) {
+            *side_mut(cl.props.borders.get_or_insert_with(Borders::default), side) = Some(value);
+        }
+    };
+    for (r, c, side, others) in targets {
+        set(r, c, side);
+        for (orow, oc) in others {
+            set(orow, oc, opposite(side));
+        }
+    }
+    if kind == "none" {
+        for &(r, c) in cells {
+            if let Some(cl) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c)) {
+                cl.props.diag_down = None;
+                cl.props.diag_up = None;
+            }
+        }
+    }
+    touch_cells(s, tp)?;
+    sel_result(s)
+}
+
+pub(crate) fn cell_text(c: &wordcraft_doc::Cell) -> String {
+    c.blocks.iter().filter_map(|b| b.as_para().map(|p| p.plain_text())).collect::<Vec<_>>().join("\n")
+}
+
+/// The language of a cell's text: that of its first paragraph with text.
+fn cell_lang(doc: &wordcraft_doc::Document, c: &wordcraft_doc::Cell) -> Option<String> {
+    c.blocks.iter().filter_map(|b| b.as_para()).find(|p| !p.plain_text().trim().is_empty()).and_then(|p| super::para_lang(doc, p))
+}
+
+/// Sort the table's rows by a column. Numbers are read in each cell's language (`1,5` is one and
+/// a half in Polish) and sort first, numerically; other text sorts in the column's language.
+fn sort_table(s: &mut Session, v: &Value) -> CmdResult {
+    let col = p::u64(v, "column").unwrap_or(0) as usize;
+    let desc = p::bool(v, "descending").unwrap_or(false);
+    let header = p::bool(v, "header");
+    let (tp, _, _) = cell(s)?;
+    let t = s.doc.table(s.sel.focus.story, &tp).ok_or_else(|| CmdError::Failed("no table".into()))?;
+    let skip = usize::from(header.unwrap_or(t.rows.first().is_some_and(|r| r.props.header))).min(t.rows.len());
+    let column = || t.rows.iter().skip(skip).map(|r| r.cells.get(col));
+    let lang = column().flatten().find_map(|c| cell_lang(&s.doc, c)).or_else(|| super::default_lang(s));
+    // A total order (numbers, then text), so sorting never sees inconsistent comparisons.
+    let keys: Vec<(Option<f64>, SortKey)> = column()
+        .map(|c| {
+            let text = c.map(cell_text).unwrap_or_default();
+            let num_lang = c.and_then(|c| cell_lang(&s.doc, c)).or_else(|| lang.clone());
+            let num = parse_number(text.trim(), num_lang.as_deref()).filter(|x| x.is_finite());
+            (num, if num.is_some() { SortKey::default() } else { sort_key(text.trim(), lang.as_deref()) })
+        })
+        .collect();
+    with_table(s, move |t| {
+        if skip > t.rows.len() {
+            return;
+        }
+        let body = t.rows.split_off(skip);
+        let mut rows: Vec<_> = keys.iter().cloned().zip(body).collect();
+        rows.sort_by(|((a, ka), _), ((b, kb), _)| {
+            let o = match (a, b) {
+                (Some(x), Some(y)) => x.total_cmp(y),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => ka.cmp(kb),
+            };
+            if desc { o.reverse() } else { o }
+        });
+        t.rows.extend(rows.into_iter().map(|(_, r)| r));
+    })
+}
+
+fn to_text(s: &mut Session, v: &Value) -> CmdResult {
+    let (tp, _, _) = cell(s)?;
+    let sep = match p::str(v, "separator").unwrap_or("tab") {
+        "comma" => ",",
+        "paragraph" => "\n",
+        _ => "\t",
+    };
+    let story = s.sel.focus.story;
+    let t = s.doc.table(story, &tp).cloned().ok_or_else(|| CmdError::Failed("no table".into()))?;
+    s.doc.remove_block(story, &tp)?;
+    let mut i = tp.last();
+    for row in &t.rows {
+        let text: Vec<String> = row.cells.iter().map(cell_text).collect();
+        for line in text.join(sep).split('\n') {
+            s.doc.insert_block(story, &tp.with_last(i), Block::Para(Paragraph::with_text(line, Default::default())))?;
+            i += 1;
+        }
+    }
+    s.sel = Selection::caret(Pos { story, path: tp, off: 0 });
+    sel_result(s)
+}
+
+/// Table Layout › Data › Formula: inserts a formula field at the caret, evaluated now and again
+/// by Update Field. What a formula can use is described in [`super::table_formula`]. A formula
+/// that doesn't evaluate (an unknown function, a syntax error) is an error and inserts nothing.
+fn formula(s: &mut Session, v: &Value) -> CmdResult {
+    let (tp, r, c) = cell(s)?;
+    let raw = p::str(v, "formula").unwrap_or("=SUM(ABOVE)");
+    let t = s.doc.table(s.sel.focus.story, &tp).ok_or_else(|| CmdError::Failed("no table".into()))?;
+    let default_lang = super::default_lang(s);
+    let instr = auto_formula_instr(t, r, c, raw, default_lang.as_deref());
+    let text = super::table_formula::evaluate_field_with(t, Some(&s.doc), default_lang.as_deref(), r, c, &instr)?;
+    let props = s.typing_props();
+    let at = s.sel.focus.clone();
+    let end = s.doc.insert_object(
+        &at,
+        wordcraft_doc::InlineObject::Field {
+            instr: instr.clone(),
+            result: text.clone(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        },
+        &props,
+    )?;
+    s.sel = Selection::caret(end);
+    Ok(json!({"result": text, "formula": instr}))
+}
+
+/// A formula as a field stores it: upper case, with one leading `=`. A `\#` numeric picture is
+/// kept as typed.
+pub(crate) fn formula_instr(raw: &str) -> String {
+    let body = raw.trim();
+    let body = body.strip_prefix('=').unwrap_or(body);
+    match super::table_formula::split_switch(body) {
+        (formula, Some(switch)) => format!("={} {switch}", formula.trim().to_ascii_uppercase()),
+        (formula, None) => format!("={}", formula.trim().to_ascii_uppercase()),
+    }
+}
+
+/// A bare function name (`=SUM`, no parentheses) takes its direction from the cell: ABOVE when a
+/// cell above holds a number, else LEFT.
+fn auto_formula_instr(t: &Table, r: usize, c: usize, raw: &str, lang: Option<&str>) -> String {
+    let instr = formula_instr(raw);
+    let body = instr.strip_prefix('=').unwrap_or(&instr);
+    if !body.contains('(') && matches!(body, "SUM" | "AVERAGE" | "COUNT" | "MAX" | "MIN" | "PRODUCT") {
+        let g = t.grid_col(r, c);
+        let has_above = (0..r).rev().any(|row| {
+            t.cell_at_grid(row, g)
+                .and_then(|ci| t.rows.get(row)?.cells.get(ci))
+                .and_then(|cl| super::table_formula::cell_number_in(cl, lang))
+                .is_some()
+        });
+        let dir = if has_above { "ABOVE" } else { "LEFT" };
+        format!("={body}({dir})")
+    } else {
+        instr
+    }
+}
+
+/// Ctrl+A in a table, as in Word: the cell, then its row, then the table. A nested table that
+/// is already fully selected grows to the cell around it. Returns `None` when the next step is
+/// the whole story (not in a table, or the top-level table is already selected).
+pub(crate) fn grow_select_all(s: &mut Session) -> Option<CmdResult> {
+    let story = s.sel.focus.story;
+    if let Some(cr) = s.cell_range().filter(|cr| cr.story == story).cloned() {
+        let tp = cr.table.clone();
+        let (last_row, last_col, one_cell) = {
+            let t = s.doc.table(story, &tp)?;
+            let last_row = t.rows.len().saturating_sub(1);
+            let last_col = t.cols().saturating_sub(1);
+            let one_cell = cr.rows.0 == cr.rows.1
+                && t.rows.get(cr.rows.0).is_some_and(|row| (0..row.cells.len()).any(|c| grid_cols(t, cr.rows.0, c) == cr.cols));
+            (last_row, last_col, one_cell)
+        };
+        if cr.rows == (0, last_row) && cr.cols == (0, last_col) {
+            return tp.cell().map(|(otp, or, oc)| select_cells(s, &otp, Some((or, Some(oc)))));
+        }
+        if cr.rows.0 == cr.rows.1 && cr.cols == (0, last_col) {
+            return Some(select_cells(s, &tp, None));
+        }
+        if one_cell {
+            return Some(select_cells(s, &tp, Some((cr.rows.0, None))));
+        }
+        return Some(select_cells(s, &tp, None));
+    }
+    let (a, b) = s.sel.ordered();
+    let (tp, r, c) = a.path.cell()?;
+    if b.path.cell() != Some((tp.clone(), r, c)) {
+        return None;
+    }
+    Some(select_cells(s, &tp, Some((r, Some(c)))))
+}
+
+fn select_cells(s: &mut Session, tp: &Path, which: Option<(usize, Option<usize>)>) -> CmdResult {
+    let story = s.sel.focus.story;
+    let Some(t) = s.doc.table(story, tp) else { return sel_result(s) };
+    let (last_row, last_col) = (t.rows.len().saturating_sub(1), t.cols().saturating_sub(1));
+    let (rows, cols) = match which {
+        None => ((0, last_row), (0, last_col)),
+        Some((r, None)) => ((r, r), (0, last_col)),
+        Some((r, Some(c))) => ((r, r), grid_cols(t, r, c)),
+    };
+    select_range(s, story, tp, rows, cols)
+}
+
+/// The grid columns cell `c` of row `r` covers (first, last).
+pub(super) fn grid_cols(t: &Table, r: usize, c: usize) -> (usize, usize) {
+    let g = t.grid_col(r, c);
+    let span = t.rows.get(r).and_then(|row| row.cells.get(c)).map_or(1, wordcraft_doc::Cell::span);
+    (g, g + span - 1)
+}
+
+/// Table Layout › Table › Select › Select Column: the grid columns of the selected cells, every row.
+fn select_column(s: &mut Session, _: &Value) -> CmdResult {
+    let (tp, r, c) = cell(s)?;
+    let story = s.sel.focus.story;
+    let t = s.doc.table(story, &tp).ok_or_else(|| CmdError::Disabled("the cursor isn't in a table".into()))?;
+    let (mut g0, mut g1) = grid_cols(t, r, c);
+    for (r, c) in selected_cells(s) {
+        let (a, b) = grid_cols(t, r, c);
+        (g0, g1) = (g0.min(a), g1.max(b));
+    }
+    let rows = (0, t.rows.len().saturating_sub(1));
+    select_range(s, story, &tp, rows, (g0, g1))
+}
+
+/// Select whole cells of table `tp`: rows `rows`, and of them every cell reaching into grid
+/// columns `cols` (both inclusive, either order). The selection runs from the first cell's start
+/// to the last cell's end; a block of the cells' paragraphs (`CellRange`) says which cells they
+/// are, so the app shades them and, when they aren't one run of the text (part of a column),
+/// edits and formatting leave the cells between the corners alone.
+pub(crate) fn select_range(s: &mut Session, story: StoryRef, tp: &Path, rows: (usize, usize), cols: (usize, usize)) -> CmdResult {
+    select_ranges(s, story, tp, rows, cols, Vec::new())
+}
+
+/// [`select_range`] with `more` grid column spans over the same rows (columns that aren't side by
+/// side, picked with Cmd/Ctrl). Such a selection is never one run of the text: text edits and
+/// formatting go cell by cell.
+pub(crate) fn select_ranges(
+    s: &mut Session,
+    story: StoryRef,
+    tp: &Path,
+    rows: (usize, usize),
+    cols: (usize, usize),
+    more: Vec<(usize, usize)>,
+) -> CmdResult {
+    let t = s.doc.table(story, tp).ok_or_else(|| CmdError::Failed("there's no table there".into()))?;
+    let (last_row, last_col) = (t.rows.len().saturating_sub(1), t.cols().saturating_sub(1));
+    let rows = (rows.0.min(rows.1).min(last_row), rows.0.max(rows.1).min(last_row));
+    let cols = (cols.0.min(cols.1).min(last_col), cols.0.max(cols.1).min(last_col));
+    let more: Vec<(usize, usize)> = more.into_iter().map(|(a, b)| (a.min(b).min(last_col), a.max(b).min(last_col))).collect();
+    let stream = more.is_empty() && (rows.0 == rows.1 || (cols.0 == 0 && cols.1 == last_col));
+    let range = crate::CellRange { story, table: tp.clone(), rows, cols, stream, more };
+    let picked: std::collections::BTreeSet<(usize, usize)> = range.cells(t).into_iter().collect();
+    // Every paragraph of the picked cells (nested tables' too), in document order.
+    let depth = tp.0.len();
+    let in_picked = |q: &Path| match (q.0.get(depth), q.0.get(depth + 1)) {
+        (Some(r), Some(c)) => q.0.len() > depth + 2 && q.0.starts_with(&tp.0) && picked.contains(&(*r as usize, *c as usize)),
+        _ => false,
+    };
+    let segments: Vec<(Pos, Pos)> = s
+        .doc
+        .para_paths(story)
+        .into_iter()
+        .filter(|q| in_picked(q))
+        .map(|q| {
+            let len = s.doc.para(story, &q).map_or(0, Paragraph::len);
+            (Pos { story, path: q.clone(), off: 0 }, Pos { story, path: q, off: len })
+        })
+        .collect();
+    let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
+        return Err(CmdError::Failed("there are no cells to select there".into()));
+    };
+    // The end corner is in the last cell's own last paragraph (not a nested table's), so it
+    // names the cell.
+    let focus = segments.iter().rev().find(|(_, b)| b.path.0.len() == depth + 3).map_or(&last.1, |(_, b)| b).clone();
+    let sel = Selection { anchor: first.0.clone(), focus };
+    s.sel = sel.clone();
+    s.column = Some(crate::ColumnBlock { sel, anchor_x: 0.0, focus_x: 0.0, segments, cells: Some(range) });
+    s.column_mode = false;
+    s.widened = None;
+    s.goal_x = None;
+    s.pending = None;
+    sel_result(s)
+}
+
+/// Extend the selection from its anchor to `to` the way Word does around tables: from one cell
+/// into another of the same table it takes whole cells, the rectangle between them; between a
+/// table's cell and text outside the table, whole rows, from the cell's row out to the table's
+/// edge facing the other end. Where the selection really runs is kept (`Session::sel_ends`), so
+/// extending it again goes on from there.
+pub(crate) fn extend_selection(s: &mut Session, to: Pos) {
+    let ends = Selection { anchor: s.sel.anchor.clone(), focus: to };
+    // Shift+Up and Shift+Down keep their goal column.
+    let goal_x = s.goal_x;
+    s.sel = ends.clone();
+    s.column = None;
+    widen(s, &ends);
+    s.widened = if s.sel == ends { None } else { Some(crate::session::Widened { sel: s.sel.clone(), ends }) };
+    s.goal_x = goal_x;
+}
+
+/// Shift+Right (Shift+Left in right-to-left text) out of the cell the selection is in takes that
+/// cell whole first, as Word does (its end-of-cell mark); the next press goes on into the next
+/// cell. `ends` is where the selection ran before the step, `to` where the step went, `cells` the
+/// whole cells selected before it. Whether it took the cell.
+pub(crate) fn select_cell_first(s: &mut Session, ends: &Selection, to: &Pos, cells: Option<&crate::CellRange>) -> bool {
+    let (a, f) = (&ends.anchor, &ends.focus);
+    if a.story != f.story || to.story != f.story || to <= f {
+        return false;
+    }
+    // The innermost cell both ends are in.
+    let mut cell = None;
+    let mut i = 0;
+    while let (Some(x), Some(y)) = (cell_at(&a.path.0, i), cell_at(&f.path.0, i)) {
+        if x != y {
+            break;
+        }
+        cell = Some(x);
+        i += 3;
+    }
+    let Some((tp, r, c)) = cell else { return false };
+    // Still in the cell, or that cell alone is already selected: nothing to take first.
+    if f.path.0.get(..tp.0.len() + 2).is_some_and(|prefix| to.path.0.starts_with(prefix)) {
+        return false;
+    }
+    let Some(cols) = s.doc.table(f.story, &tp).map(|t| grid_cols(t, r, c)) else { return false };
+    if cells.is_some_and(|cr| cr.story == f.story && cr.table == tp && cr.rows == (r, r) && cr.cols == cols) {
+        return false;
+    }
+    select_range(s, f.story, &tp, (r, r), cols).is_ok()
+}
+
+/// Widen the selection between `ends` (already `s.sel`) by Word's table rule (see
+/// `extend_selection`).
+fn widen(s: &mut Session, ends: &Selection) {
+    let (a, f) = (&ends.anchor, &ends.focus);
+    if a.story != f.story {
+        return;
+    }
+    // Down through the tables both ends are in, one nesting level (three indexes) at a time.
+    let mut i = 0;
+    while let (Some(ab), Some(fb)) = (a.path.0.get(i), f.path.0.get(i)) {
+        match (cell_at(&a.path.0, i), cell_at(&f.path.0, i)) {
+            // The same cell: look inside it.
+            (Some(x), Some(y)) if ab == fb && x == y => i += 3,
+            // Two cells of one table: the rectangle between them.
+            (Some((tp, ra, ca)), Some((_, rf, cf))) if ab == fb => {
+                let cols = s.doc.table(a.story, &tp).map(|t| {
+                    let ((g0, g1), (h0, h1)) = (grid_cols(t, ra, ca), grid_cols(t, rf, cf));
+                    (g0.min(h0), g1.max(h1))
+                });
+                if let Some(cols) = cols {
+                    // A table without paragraphs keeps the plain selection.
+                    let _ = select_range(s, a.story, &tp, (ra, rf), cols);
+                }
+                return;
+            }
+            // Different blocks: an end in a table takes its whole row, out to the table's edge
+            // facing the other end.
+            (x, y) if ab != fb => {
+                let forward = ab < fb;
+                if let Some((tp, r, _)) = x
+                    && let Some((start, end)) = row_ends(&s.doc, a.story, &tp, r)
+                {
+                    s.sel.anchor = if forward { start } else { end };
+                }
+                if let Some((tp, r, _)) = y
+                    && let Some((start, end)) = row_ends(&s.doc, f.story, &tp, r)
+                {
+                    s.sel.focus = if forward { end } else { start };
+                }
+                return;
+            }
+            // One paragraph.
+            _ => return,
+        }
+    }
+}
+
+/// The cell of the table at index `i` of paragraph path `p`, if the paragraph is in one there:
+/// (the table's path, row, cell).
+fn cell_at(p: &[u32], i: usize) -> Option<(Path, usize, usize)> {
+    match (p.get(..=i), p.get(i + 1), p.get(i + 2)) {
+        (Some(t), Some(r), Some(c)) if p.len() > i + 3 => Some((Path(t.to_vec()), *r as usize, *c as usize)),
+        _ => None,
+    }
+}
+
+/// Where row `r` of table `tp` starts and ends: its first cell's start and its last cell's end.
+pub(crate) fn row_ends(doc: &Document, story: StoryRef, tp: &Path, r: usize) -> Option<(Pos, Pos)> {
+    let mut row = tp.0.clone();
+    row.push(u32::try_from(r).ok()?);
+    let mut paths = doc.para_paths(story).into_iter().filter(|q| q.0.starts_with(&row));
+    let first = paths.next()?;
+    let last = paths.next_back().unwrap_or_else(|| first.clone());
+    let len = doc.para(story, &last).map_or(0, Paragraph::len);
+    Some((Pos { story, path: first, off: 0 }, Pos { story, path: last, off: len }))
+}
+
+fn from_text(s: &mut Session, v: &Value) -> CmdResult {
+    let sep = if p::str(v, "separator") == Some("comma") { ',' } else { '\t' };
+    let (a, b) = s.sel.ordered();
+    if a.path.parent() != b.path.parent() || a.story != b.story {
+        return Err(CmdError::Failed("select paragraphs to convert".into()));
+    }
+    let lines: Vec<String> =
+        (a.path.last()..=b.path.last()).filter_map(|i| s.doc.para(a.story, &a.path.with_last(i)).map(|p| p.plain_text())).collect();
+    // Refuse rather than drop content: a table between the paragraphs would be removed with them.
+    if lines.len() != b.path.last() - a.path.last() + 1 {
+        return Err(CmdError::Failed("select only paragraphs to convert".into()));
+    }
+    let cols = lines.iter().map(|l| l.split(sep).count()).max().unwrap_or(1);
+    // A table has at most 63 columns; a longer row would lose its last fields.
+    if cols > 63 {
+        return Err(CmdError::Failed("a table can have at most 63 columns".into()));
+    }
+    let width = super::page::sect(s).text_width();
+    let mut t = Table::new(lines.len().max(1), cols, width);
+    for (r, l) in lines.iter().enumerate() {
+        for (c, txt) in l.split(sep).enumerate() {
+            if let Some(cl) = t.rows.get_mut(r).and_then(|row| row.cells.get_mut(c)) {
+                cl.blocks = vec![para_block(Paragraph::with_text(txt.trim(), Default::default()))];
+            }
+        }
+    }
+    for i in (a.path.last()..=b.path.last()).rev() {
+        s.doc.remove_block(a.story, &a.path.with_last(i))?;
+    }
+    s.doc.insert_block(a.story, &a.path, Block::Table(t))?;
+    let mut first = a.path.0.clone();
+    first.extend([0, 0, 0]);
+    s.sel = Selection::caret(Pos { story: a.story, path: Path(first), off: 0 });
+    sel_result(s)
+}
+
+fn quick_table(s: &mut Session, v: &Value) -> CmdResult {
+    let kind = p::str(v, "kind").unwrap_or("tabular");
+    let data: Vec<Vec<&str>> = match kind {
+        "calendar" => {
+            let mut rows = vec![vec!["M", "T", "W", "T", "F", "S", "S"]];
+            let days = [
+                "", "", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22",
+                "23", "24", "25", "26", "27", "28", "29", "30", "31", "", "", "",
+            ];
+            for ch in days.chunks(7) {
+                rows.push(ch.to_vec());
+            }
+            rows
+        }
+        "matrix" => vec![
+            vec!["", "Column A", "Column B", "Column C"],
+            vec!["Row 1", "1", "2", "3"],
+            vec!["Row 2", "4", "5", "6"],
+            vec!["Row 3", "7", "8", "9"],
+        ],
+        _ => vec![
+            vec!["Item", "Needed"],
+            vec!["Books", "1"],
+            vec!["Magazines", "3"],
+            vec!["Notebooks", "1"],
+            vec!["Paper pads", "1"],
+            vec!["Pens", "3"],
+            vec!["Pencils", "2"],
+        ],
+    };
+    let cols = data.iter().map(Vec::len).max().unwrap_or(1);
+    let width = super::page::sect(s).text_width();
+    let mut t = Table::new(data.len(), cols, width);
+    t.props.style = Some(if kind == "calendar" { "GridTable1Light" } else { "GridTable4AccentBlue" }.into());
+    for (r, row) in data.iter().enumerate() {
+        for (c, txt) in row.iter().enumerate() {
+            if let Some(cl) = t.rows.get_mut(r).and_then(|x| x.cells.get_mut(c)) {
+                cl.blocks = vec![para_block(Paragraph::with_text(txt, Default::default()))];
+            }
+        }
+    }
+    if let Some(r) = t.rows.first_mut() {
+        r.props.header = true;
+    }
+    let story = s.sel.focus.story;
+    let at = super::delete_selection(s)?;
+    let new = s.doc.split_paragraph(&at)?;
+    s.doc.insert_block(story, &new.path, Block::Table(t))?;
+    let mut first = new.path.0.clone();
+    first.extend([0, 0, 0]);
+    s.sel = Selection::caret(Pos { story, path: Path(first), off: 0 });
+    let _ = StoryRef::Body;
+    sel_result(s)
+}

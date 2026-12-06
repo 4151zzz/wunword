@@ -1,0 +1,71 @@
+//! Commands for Thai 5-chapter thesis layout (`thesis.*`).
+
+use serde_json::{Value, json};
+use wordcraft_doc::{Block, Path, StoryRef};
+
+use super::sel_result;
+use crate::thesis::{
+    ThesisProfile, apply_thesis_styles, create_thesis_template, format_thesis_tables, import_thesis_markdown, make_equation_paragraph,
+    update_all_thesis_lists,
+};
+use crate::{CmdError, CommandSpec, p};
+
+fn resolve_profile(v: &Value) -> Result<ThesisProfile, CmdError> {
+    if let Some(obj) = v.get("profile").filter(|x| x.is_object()) {
+        return serde_json::from_value(obj.clone()).map_err(|e| CmdError::Params(format!("invalid profile: {e}")));
+    }
+    if let Some(id) = p::str(v, "profile") {
+        return ThesisProfile::by_id(id).ok_or_else(|| CmdError::Params(format!("unknown thesis profile `{id}`")));
+    }
+    Ok(ThesisProfile::default())
+}
+
+pub fn specs() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new("thesis.presets", "Thesis Profiles", "Thesis", |_, _| {
+            Ok(json!({ "presets": ThesisProfile::presets() }))
+        })
+        .pure(),
+        CommandSpec::new("thesis.newTemplate", "New 5-Chapter Thesis Template", "Thesis", |s, v| {
+            let profile = resolve_profile(v)?;
+            let generated = create_thesis_template(&profile)?;
+            s.doc = generated.doc;
+            s.clamp_selection();
+            sel_result(s)
+        })
+        .params(r#"{"profile"?: "standard-th|roman-front|compact-1in" | ThesisProfile}"#),
+        CommandSpec::new("thesis.applyProfile", "Apply Thesis Profile", "Thesis", |s, v| {
+            let profile = resolve_profile(v)?;
+            apply_thesis_styles(&mut s.doc, &profile);
+            format_thesis_tables(&mut s.doc);
+            sel_result(s)
+        })
+        .params(r#"{"profile"?: "standard-th|roman-front|compact-1in" | ThesisProfile}"#),
+        CommandSpec::new("thesis.updateAll", "Update TOC, Captions & Lists", "Thesis", |s, _| {
+            format_thesis_tables(&mut s.doc);
+            update_all_thesis_lists(s)?;
+            sel_result(s)
+        }),
+        CommandSpec::new("thesis.insertEquation", "Insert Numbered Equation", "Thesis", |s, v| {
+            let latex = p::req_str(v, "latex")?;
+            let number = p::str(v, "number").unwrap_or("1.1");
+            let profile = resolve_profile(v)?;
+            let para = make_equation_paragraph(&profile, latex, number);
+            let at = s.sel.focus.path.0.first().copied().unwrap_or(0) as usize;
+            let insert_at = at.saturating_add(1).min(s.doc.body.len());
+            s.doc.insert_block(StoryRef::Body, &Path::top(insert_at), Block::Para(para))?;
+            s.clamp_selection();
+            sel_result(s)
+        })
+        .params(r#"{"latex": string, "number"?: string, "profile"?: ...}"#),
+        CommandSpec::new("thesis.importMarkdown", "Import Markdown as 5-Chapter Thesis", "Thesis", |s, v| {
+            let md = p::req_str(v, "markdown")?;
+            let profile = resolve_profile(v)?;
+            let generated = import_thesis_markdown(md, &profile)?;
+            s.doc = generated.doc;
+            s.clamp_selection();
+            sel_result(s)
+        })
+        .params(r#"{"markdown": string, "profile"?: ...}"#),
+    ]
+}

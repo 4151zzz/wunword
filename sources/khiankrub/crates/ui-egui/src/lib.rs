@@ -1,0 +1,8512 @@
+//! WordCraft's egui front end: a Word-style window (title bar with Quick Access Toolbar, ribbon,
+//! rulers, page canvas, panes, status bar, Backstage, dialogs) over `wordcraft-engine`.
+//!
+//! The UI is thin: it reads `Session` state and acts through [`WordApp::run`] (command ids), so
+//! the menus, ribbon, shortcuts, control channel and MCP all reach the same behaviour.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+
+/// What the operating system says about light and dark. macOS and Windows answer through winit;
+/// winit reports nothing on Linux, where the desktop portal does ([`desktop_theme`]). `None` means
+/// nobody answered, not a preference.
+fn system_theme(ctx: &egui::Context, desktop_dark: Option<bool>) -> Option<egui::Theme> {
+    ctx.system_theme().or_else(|| desktop_dark.map(|dark| if dark { egui::Theme::Dark } else { egui::Theme::Light }))
+}
+
+/// An English UI string in the current interface language ([`i18n::t`]).
+#[macro_export]
+macro_rules! tl {
+    ($s:expr) => {
+        $crate::i18n::t($s)
+    };
+}
+
+pub mod a11y;
+pub mod a11y_pane;
+pub mod async_saves;
+pub mod autoscroll;
+pub mod backstage;
+pub mod band_motifs;
+pub mod canvas;
+pub mod caret_glide;
+pub mod chrome;
+pub mod colors;
+pub mod content_controls;
+pub mod control;
+pub mod credits;
+pub mod crop;
+pub mod desktop_theme;
+pub mod dialogs;
+pub mod dialogs_bullet;
+pub mod dialogs_character;
+pub mod dialogs_chart;
+pub mod dialogs_controls;
+pub mod dialogs_insert;
+pub mod dialogs_keyboard;
+pub mod dialogs_layout;
+pub mod dialogs_lists;
+pub mod dialogs_notes;
+pub mod dialogs_para;
+pub mod dialogs_refs;
+pub mod dialogs_review;
+pub mod dialogs_ribbon;
+pub mod dialogs_smart_art;
+pub mod dialogs_style;
+pub mod dialogs_table_style;
+pub mod dialogs_templates;
+pub mod drag_readout;
+pub mod equation_tab;
+/// The built-in file browser, for desktops without a system file dialog (#576).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod file_browser;
+pub mod file_dialogs;
+pub mod font_download;
+pub mod format_panes;
+pub mod frame;
+pub mod guides;
+pub mod hf_pane;
+pub mod i18n;
+pub mod icons;
+pub mod ink;
+pub mod keys;
+pub mod keytips;
+mod line_looks;
+pub mod lists_pane;
+pub mod mini_toolbar;
+pub mod number_select;
+pub mod number_text;
+pub mod numfield;
+pub mod object_pane;
+pub mod objects;
+pub mod options;
+pub mod panes;
+pub mod paste_picture;
+pub mod pointer;
+pub mod previews;
+pub mod print_page;
+pub mod printing;
+pub mod qr;
+pub mod read_aloud;
+pub mod report;
+pub mod ribbon;
+pub mod ruler_tabs;
+pub mod scroll;
+pub mod system_clipboard;
+pub mod table_mouse;
+pub mod table_pane;
+pub mod table_pen;
+pub mod table_resize;
+pub mod table_ruler;
+pub mod theme;
+pub mod toc_frame;
+pub mod updates;
+pub mod widgets;
+pub mod window_geometry;
+pub mod wordart_menus;
+pub mod zotero;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use wordcraft_engine::Session;
+
+pub use control::ControlRequest;
+pub use file_dialogs::{FileDialogAnswer, FileDialogRequest, open_filters};
+
+/// Optional browser-hosted Google Drive actions (shared by the KrubOffice apps).
+pub use krub_drive::DriveServices;
+
+/// Browser-local recovery, supplied by the web host. No document bytes leave the device.
+pub struct BrowserRecoveryServices {
+    pub status: Box<dyn Fn() -> &'static str>,
+    pub has_drafts: Box<dyn Fn() -> bool>,
+    pub manage: Box<dyn Fn()>,
+    /// The drafts Home lists in place of Recent, newest first, with the time written for the
+    /// language given; `None` while the browser's storage is still being read.
+    pub drafts: Box<dyn Fn(&str) -> Option<Vec<BrowserDraft>>>,
+    /// Open, download or discard a draft (by id), or discard them all; the host finishes it later.
+    pub act: Box<dyn Fn(DraftAction, &str)>,
+    /// The browser may remove drafts by itself (it hasn't agreed to keep this site's storage).
+    pub fragile: Box<dyn Fn() -> bool>,
+    /// The open document is kept only as a draft in this browser (never saved as a file or to
+    /// Google Drive): `Some(true)` once its latest edit is in the draft, `Some(false)` while saving.
+    pub open_draft: Box<dyn Fn() -> Option<bool>>,
+}
+
+/// Fonts a document often asks for that a browser may not have loaded (Microsoft's, which can't be
+/// bundled): the web shows how to bring them in ([`WordApp::font_hint_bar`]).
+pub const HINTED_FONTS: &[&str] = &["Tahoma"];
+
+/// A recovery draft kept in the browser, as Home shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrowserDraft {
+    pub id: String,
+    pub name: String,
+    pub saved: String,
+}
+
+/// What Home asks the web host to do with a browser draft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftAction {
+    Open,
+    Download,
+    Discard,
+    /// Every draft this app keeps in the browser (the id is empty), after two confirmations.
+    DiscardAll,
+}
+
+/// Platform services injected by the host (file dialogs, file I/O).
+#[derive(Default)]
+pub struct Services {
+    /// Browser clipboard reads are asynchronous and may require permission.
+    pub read_clipboard_async: Option<Box<dyn Fn() -> std::sync::mpsc::Receiver<Result<Value, String>>>>,
+    pub browser_recovery: Option<BrowserRecoveryServices>,
+    /// Optional Google Drive support provided by a configured browser host.
+    pub google_drive: Option<DriveServices>,
+    /// Desktop: discover configured printers on a worker.
+    pub printers: Option<printing::Discover>,
+    /// Desktop: submit the PDF with the chosen settings on a worker.
+    pub print_native: Option<printing::Submit>,
+    /// Pick a file to open; the argument says what for (`document`, `picture`).
+    pub pick_open: Option<Box<dyn Fn(&str) -> Option<String>>>,
+    /// Pick a path to save to, given a suggested name.
+    pub pick_save: Option<Box<dyn Fn(&str) -> Option<String>>>,
+    /// Desktop: show a native file dialog without blocking the UI thread (#94); used instead of
+    /// `pick_open` / `pick_save` when set. The host sends the picked path (`Ok(None)` when
+    /// cancelled) through the returned channel once the user answers, and wakes the UI; a dropped
+    /// sender counts as cancelled. An `Err` says no system dialog could be shown, and the app shows
+    /// its built-in file browser instead (#576). The app shows one dialog at a time ([`file_dialogs`]).
+    pub file_dialog: Option<Box<dyn Fn(FileDialogRequest) -> std::sync::mpsc::Receiver<FileDialogAnswer>>>,
+    /// Desktop: open a document (a path, or `None` for a new blank one) in a window of its own
+    /// ([`WordApp::run`] uses it for Open and New when this window already holds a document).
+    pub new_window: Option<Box<dyn Fn(Option<&str>) -> Result<(), String>>>,
+    /// Web: open a file picker; the file arrives later through `inbox`.
+    pub open_async: Option<Box<dyn Fn(&str)>>,
+    /// Web: files (name, bytes) delivered asynchronously (picker, drag and drop).
+    pub inbox: Option<Inbox>,
+    /// Web: pictures pasted from the browser's clipboard (the bytes; the name is ignored). Kept
+    /// apart from `inbox` because a paste only lands in the document when the page is the edit
+    /// target (#1349), where a dropped or opened file always lands.
+    pub pasted: Option<Inbox>,
+    /// Web: hand bytes to the browser as a download. An error means no download started (the
+    /// browser can't tell the page whether the user then kept the file).
+    pub download: Option<Box<dyn Fn(&str, &[u8]) -> Result<(), String>>>,
+    /// Web: saves that `download` started and that finish later (the browser's save picker,
+    /// #1315). The hook starts a ticket for such a save and reports how it ended; until then the
+    /// document's save isn't confirmed, and a New/Open held back by the Save Changes prompt waits.
+    pub async_saves: Option<async_saves::AsyncSaves>,
+    /// Web: told whether the document has unsaved changes after each pass, for the browser's
+    /// leave-page guard (`beforeunload` runs between frames and can't ask the app).
+    pub on_dirty: Option<Box<dyn Fn(bool)>>,
+    /// Web: hand PDF bytes to the browser's print dialog (no download or intermediate file).
+    /// Desktop uses `print_native` instead. An error means nothing was opened.
+    pub print: Option<Box<dyn Fn(&[u8]) -> Result<(), String>>>,
+    /// Desktop: the picture on the system clipboard, if any — egui's paste only carries text
+    /// (#45). Read when Paste finds no text; see [`paste_picture`].
+    pub clipboard_picture: Option<Box<dyn Fn() -> Option<paste_picture::ClipboardPicture>>>,
+    /// Desktop: ask GitHub for KhianKrub's latest release, in the background; the receiver gets
+    /// its JSON (or why it couldn't ask). Without the hook (the web, tests) there is no update
+    /// check ([`updates`]).
+    pub latest_release: Option<Box<dyn Fn() -> std::sync::mpsc::Receiver<updates::Answer>>>,
+    /// Whether the system has animation effects on (Windows: Animation effects; macOS: Reduce
+    /// motion; Linux and the BSDs: the desktop's setting; browsers: `prefers-reduced-motion`), or
+    /// `None` when it doesn't say. What "Use system setting" follows ([`theme::Animations`]).
+    /// Asked every frame, so a change in the system's settings shows at once: the host answers
+    /// from memory and does any slow asking elsewhere. Without the hook, animation effects stay on.
+    pub animations_enabled: Option<Box<dyn Fn() -> Option<bool>>>,
+    /// Desktop: the text on the system clipboard, if any. Ctrl+V gets it from egui's paste event;
+    /// the ribbon and context-menu Paste read it here (#584).
+    pub clipboard_text: Option<Box<dyn Fn() -> Option<String>>>,
+    /// Desktop: the HTML on the system clipboard — another program's formatted copy (a Word
+    /// document, a web page) — if any. Paste keeps its formatting (#687); see [`system_clipboard`].
+    pub clipboard_html: Option<Box<dyn Fn() -> Option<String>>>,
+    /// Desktop: put a copy on the system clipboard as (text, html, rtf): its text, with its HTML
+    /// (equations as MathML, #816) and RTF beside it where the platform takes them, so other
+    /// programs keep the formatting (#1523; RTF from WordCraft #2630); an empty one isn't offered.
+    /// `true` when the text and HTML are there; otherwise the copy's text goes through egui.
+    pub set_clipboard_rich: Option<Box<dyn Fn(&str, &str, &str) -> bool>>,
+    /// Desktop: the RTF on the system clipboard, where the platform offers it (#687).
+    pub clipboard_rtf: Option<Box<dyn Fn() -> Option<String>>>,
+    /// Desktop: the names of the formats on the system clipboard (MIME types, Windows format
+    /// names), where the platform lists them, so a paste that finds nothing it can use says what
+    /// is there instead of "empty" (#833).
+    pub clipboard_formats: Option<Box<dyn Fn() -> Vec<String>>>,
+    /// Web: keep a font the user added (stored file name, original bytes) for the next visit
+    /// (#582). Desktop fonts are stored by the font database itself, in the app's font folder.
+    pub store_font: Option<Box<dyn Fn(&str, &[u8])>>,
+    /// Web: forget a stored font (its stored file name) once the user removes it.
+    pub forget_font: Option<Box<dyn Fn(&str)>>,
+    /// Web: request browser to query and load local installed fonts (`window.queryLocalFonts()`).
+    pub load_system_fonts: Option<Box<dyn Fn()>>,
+    /// Web: request access to the local system interface fonts, only on a user click.
+    pub load_system_ui_fonts: Option<Box<dyn Fn()>>,
+    /// Web: the browser and system (its user agent), filled into the Report a problem form.
+    pub browser_info: Option<String>,
+    /// Desktop: File › Options › General › Make WordCraft the default for Word documents (#295),
+    /// only from that button (never a programmatic command). Windows opens the Settings app's
+    /// Default apps page (apps can't set defaults themselves); Linux and BSD set it with
+    /// `xdg-mime`. `None` (web, macOS) hides the button; macOS shows how to do it in Finder
+    /// instead. An error means nothing changed.
+    pub make_default_app: Option<Box<dyn Fn() -> Result<DefaultApp, String>>>,
+}
+
+/// How Save in the Save Changes prompt went.
+enum PromptSave {
+    /// Written, keeping everything: the held-back command may run.
+    Saved,
+    /// Not saved (a format that doesn't keep everything); the command is cancelled.
+    NotSaved,
+    /// Web: the browser's save picker finishes later; its ticket ([`async_saves`]).
+    Later(u64),
+}
+
+/// Web: a save the browser's picker hasn't finished ([`async_saves`]).
+struct SaveInFlight {
+    ticket: u64,
+    /// The file name it saves as.
+    name: String,
+    /// The document it saved ([`Session::document_id`]).
+    document: u64,
+    /// Whether it marked the document saved (a Save in a format that keeps everything).
+    marked_saved: bool,
+}
+
+/// Web: the command a Save Changes prompt holds back until its picker save ends.
+struct AwaitingSave {
+    ticket: u64,
+    then: String,
+    params: Value,
+    /// The document the prompt asked about.
+    document: u64,
+    /// Its revision once the save started: a later edit isn't in that save.
+    rev: u64,
+}
+
+/// What [`Services::make_default_app`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefaultApp {
+    /// The system's default-apps settings opened; the user picks WordCraft there (Windows).
+    SettingsOpened,
+    /// WordCraft is now the default app for Word documents (Linux, BSD).
+    MadeDefault,
+}
+
+/// Files delivered asynchronously.
+pub type Inbox = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+
+/// Whether a pasted picture belongs in the document: the page has keyboard focus, and no
+/// Backstage or dialog is open (#1349). A focused text field (comment, Find box) means the page
+/// does not have focus, so `canvas_focused` already covers it; egui's own "wants keyboard input"
+/// is true for the focused page itself and can't be used.
+fn paste_target(canvas_focused: bool, backstage: bool, dialog: bool) -> bool {
+    canvas_focused && !backstage && !dialog
+}
+
+/// UI state that persists between runs (and that agents can read and set).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UiState {
+    /// Keep browser-local recovery drafts. Existing drafts are removed only by explicit discard.
+    pub local_recovery: bool,
+    /// The ribbon tab showing. It is written to `ui.json` but not restored at startup: Word opens
+    /// on Home every launch, and only going File and back to the editor keeps the tab ([`WordApp::apply_prefs`]).
+    pub tab: String,
+    pub backstage: bool,
+    pub backstage_page: String,
+    /// File › Print settings (#641); not saved.
+    #[serde(skip)]
+    pub print: print_page::PrintSettings,
+    pub ribbon_collapsed: bool,
+    /// File › Options › General: show number badges before the ribbon tab names.
+    pub show_ribbon_tab_numbers: bool,
+    /// File › Options › General: the ribbon tabs sit in the middle of the strip (the default) or
+    /// start at the left after File, as in Word.
+    pub ribbon_tabs_centered: bool,
+    /// File › Options › General: the side panels swapped, Navigation on the right and the side
+    /// panel (Text, Page, the selected object, tools) on the left. Off by default.
+    pub panels_swapped: bool,
+    /// File › Options › General: which side panels show when the app starts (SIDE.2). Old
+    /// settings files start with the side panel only, as before.
+    pub startup_panels: StartupPanels,
+    /// The one-line ribbon's buttons as the user arranged them (owner, 2026-11-24): per tab, the
+    /// keys (command ids or icon names) in order. A tab without an entry shows its own list.
+    pub ribbon_line: std::collections::BTreeMap<String, Vec<String>>,
+    pub recent: Vec<String>,
+    /// Symbols inserted from the Symbol dialog, most recent first (#321).
+    pub recent_symbols: Vec<dialogs_insert::RecentSymbol>,
+    /// Colours picked in the Colors dialog (More Colors…), most recent first (#606).
+    pub recent_colors: Vec<String>,
+    /// Fonts pinned to the top of every font list, in the order they were pinned
+    /// ([`krub_icons::fonts`]).
+    pub pinned_fonts: Vec<String>,
+    /// Interface theme: light, dark, or follow the OS appearance (#115).
+    pub theme: theme::Appearance,
+    /// The band's colour at the top (title bar and tab strip): navy or one of five others.
+    pub band_color: theme::BandColor,
+    /// A faint Thai motif on the band, or none.
+    pub band_motif: theme::BandMotif,
+    /// Interface size (#475, #822): Auto (the display scale the system reports) or an absolute
+    /// size in percent. Junk saved values read as Auto; out-of-range ones are clamped to 50–300 %.
+    #[serde(rename = "uiScale")]
+    pub interface_size: theme::InterfaceSize,
+    /// The interface size `ui.json` held before #822, on top of the display scale: read once to
+    /// migrate ([`theme::legacy_interface_percent`]), never written. A valid `uiScale` wins.
+    #[serde(rename = "interfaceSize", skip_serializing)]
+    pub(crate) legacy_interface_size: Option<serde_json::Value>,
+    /// Animation effects (smooth scrolling, fades): on, off, or follow the system's setting, which
+    /// is the default. An unknown saved value reads as the default.
+    pub animations: theme::Animations,
+    /// The mouse pointer's arrow: the system's (the default) or one of KrubOffice's pictures
+    /// ([`pointer`]). An unknown saved value reads as the system's.
+    pub pointer: pointer::Pointer,
+    /// The dark-mode switch `ui.json` held before `theme` (#115): read once to migrate, never written.
+    #[serde(rename = "dark", skip_serializing)]
+    pub(crate) legacy_dark: Option<bool>,
+    pub nav_tab: String,
+    /// User name (File › Options) for comments and tracked changes; empty keeps the default.
+    pub author: String,
+    /// Desktop: the main window's size and position, restored at the next launch.
+    pub window: Option<window_geometry::WindowGeometry>,
+    /// Interface language: `auto` (follow the system) or a code from [`i18n::LANGUAGES`].
+    pub language: String,
+    /// Editing preferences; the session owns them while running (see [`WordApp::prefs`]).
+    pub editing: wordcraft_engine::Prefs,
+    /// Read Aloud speed (1 = normal) and whether it skips citations and bibliographies.
+    pub read_aloud_rate: f32,
+    pub read_aloud_skip_citations: bool,
+    /// Show ribbon and Quick Access Toolbar KeyTips on Alt/F10 (#620).
+    pub keytips_enabled: bool,
+    /// Digits entered for a multi-key Quick Access Toolbar badge; never persisted.
+    #[serde(skip)]
+    pub keytip_prefix: String,
+    /// Keytips (Alt) state; not persisted, it resets each session.
+    #[serde(skip)]
+    pub keytips: crate::keytips::Phase,
+    /// Alt is held according to key or modifier events; never persisted.
+    #[serde(skip)]
+    pub alt_pressed: bool,
+    /// Since the last Alt press, another key or a mouse button was pressed: the Alt release
+    /// that follows ends a chord (Alt+click, Alt+drag column selection), not a keytip tap.
+    #[serde(skip)]
+    pub alt_chord_used: bool,
+    /// View › Switch Modes: show pages dark (white text on black), kept between runs. Only the
+    /// pages: the interface follows [`UiState::theme`] (#312).
+    pub dark_page: bool,
+    /// View › Text Boundaries and File › Options › General: the dotted lines round the text area
+    /// on every page, kept between runs (owner, 2026-11-20; on by default).
+    pub text_boundaries: bool,
+    /// File › Options › Advanced › Animation: the caret glides to its new place and its blink
+    /// fades, as Word's does on Windows (on, the default), or it jumps and blinks on and off
+    /// (off).
+    pub caret_animation: bool,
+    /// Custom keyboard shortcuts (Customize Keyboard, #368); the session owns them while running.
+    pub keyboard: wordcraft_engine::KeyMap,
+    /// Custom ribbon tabs and groups, hidden tabs and the Quick Access Toolbar (Customize Ribbon,
+    /// #379); the session owns them while running.
+    pub ribbon: wordcraft_engine::RibbonLayout,
+    /// Caption labels the user added (References › Insert Caption › New Label), kept between
+    /// runs like Word keeps them in its Normal template (#402).
+    pub caption_labels: Vec<String>,
+    /// Multilevel lists the user defined and saved by name (Define New Multilevel List › Save in My
+    /// Lists), offered in Home › Multilevel List in every document. Unreadable entries are dropped.
+    #[serde(deserialize_with = "crate::dialogs_lists::lenient_saved_lists")]
+    pub saved_lists: Vec<crate::dialogs_lists::SavedList>,
+    /// The launch notice that TH Sarabun New isn't installed was turned off ("Don't show this again").
+    pub thai_font_notice_off: bool,
+    /// Draw › Add Pen: the pens added to the pen gallery; the session owns them while running.
+    /// Entries that aren't pens are dropped on reading.
+    #[serde(deserialize_with = "wordcraft_engine::cmd::draw::lenient_pens")]
+    pub ink_pens: Vec<wordcraft_engine::cmd::draw::CustomPen>,
+    /// File › Options › General: initials for comments; empty = the user name's. The session
+    /// owns them while running, like `author`.
+    pub initials: String,
+    /// The File › Options pane last shown ([`wordcraft_engine::cmd::options::PANES`]).
+    pub options_pane: String,
+    /// File › Options › Advanced: how many recent documents File › Home and Open list (0–50).
+    pub recent_count: usize,
+    /// File › Options › Advanced: remember the documents opened and saved, for File › Home and
+    /// Open (on by default). Off, the list is empty and nothing is added to it.
+    pub remember_recent: bool,
+    /// File › Options › General: ask GitHub for a newer KhianKrub when it starts, at most once a
+    /// day. Off until the user says yes: KhianKrub sends nothing anywhere unless asked to.
+    pub check_updates: bool,
+    /// Whether the user was asked, once, if KhianKrub may check for updates at start-up
+    /// ([`dialogs::Dialog::UpdatePermission`]).
+    pub update_asked: bool,
+    /// The local date of the last update check (`2026-10-25`).
+    pub update_checked_on: String,
+    /// A version whose update bar was turned away with Skip this version.
+    pub update_skipped: String,
+    /// File › Options › General: show the mini toolbar over a selection.
+    pub mini_toolbar: bool,
+    /// File › Options › General: tell about a document's missing fonts KhianKrub knows where to
+    /// get ([`font_download`]); the box's "Don't show this again" turns it off.
+    pub font_download_notice: bool,
+    /// File › Options › Advanced › Editing: moving a picture or shape snaps it to alignment
+    /// guides (on by default; Alt moves freely).
+    pub alignment_guides: bool,
+    /// File › Options › General: start on File › Home (Blank document, templates, Recent) when
+    /// the app opens without a document (#766); on, as in Word. See [`WordApp::start_screen`].
+    pub start_screen: bool,
+    /// File › Options › Display: print the page colour (off, as in Word).
+    pub print_backgrounds: bool,
+    /// File › Options › Display: update fields (dates, page numbers, SEQ…) before printing.
+    pub update_fields_before_print: bool,
+    /// The custom dictionary (File › Options › Proofing, Add to Dictionary), kept between runs.
+    pub dictionary: Vec<String>,
+}
+
+/// The ribbon tab the app opens on, and the one it falls back to when the tab that was showing
+/// no longer applies (a contextual tab after the selection moved away, a tab hidden in Customize
+/// Ribbon). Word opens on Home every launch; see [`UiState::tab`].
+/// Which side panels show when the app starts, File › Options › General › Show at start (SIDE.2).
+/// Named by panel, not by side, so it holds when the sides are swapped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartupPanels {
+    /// The side panel shown, Navigation closed: the behaviour before the setting.
+    #[default]
+    SidePanelOnly,
+    Both,
+    NavigationOnly,
+    None,
+}
+
+impl StartupPanels {
+    pub const ALL: [StartupPanels; 4] = [Self::SidePanelOnly, Self::Both, Self::NavigationOnly, Self::None];
+
+    /// Whether (Navigation, the side panel) show.
+    pub fn shows(self) -> (bool, bool) {
+        match self {
+            Self::SidePanelOnly => (false, true),
+            Self::Both => (true, true),
+            Self::NavigationOnly => (true, false),
+            Self::None => (false, false),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SidePanelOnly => "Side panel only (default)",
+            Self::Both => "Navigation and side panel",
+            Self::NavigationOnly => "Navigation only",
+            Self::None => "No panels",
+        }
+    }
+}
+
+pub const DEFAULT_TAB: &str = "Home";
+/// Most recent documents kept (File › Options › Advanced offers 0–50, as Word does).
+pub const MAX_RECENT: usize = 50;
+/// Most custom dictionary words read back from `ui.json`.
+pub const MAX_DICTIONARY: usize = 10_000;
+
+impl Default for UiState {
+    fn default() -> Self {
+        UiState {
+            local_recovery: true,
+            tab: DEFAULT_TAB.into(),
+            backstage: false,
+            backstage_page: "home".into(),
+            print: print_page::PrintSettings::default(),
+            ribbon_collapsed: false,
+            show_ribbon_tab_numbers: true,
+            ribbon_tabs_centered: true,
+            panels_swapped: false,
+            startup_panels: StartupPanels::default(),
+            ribbon_line: Default::default(),
+            recent: Vec::new(),
+            recent_symbols: Vec::new(),
+            recent_colors: Vec::new(),
+            pinned_fonts: Vec::new(),
+            theme: theme::Appearance::default(),
+            band_color: theme::BandColor::default(),
+            band_motif: theme::BandMotif::default(),
+            interface_size: theme::InterfaceSize::default(),
+            legacy_interface_size: None,
+            animations: theme::Animations::default(),
+            pointer: pointer::Pointer::default(),
+            legacy_dark: None,
+            // UI experiment: the left panel opens on the page thumbnails.
+            nav_tab: "pages".into(),
+            author: String::new(),
+            window: None,
+            language: i18n::AUTO.into(),
+            editing: wordcraft_engine::Prefs::default(),
+            read_aloud_rate: 1.0,
+            read_aloud_skip_citations: true,
+            keytips_enabled: true,
+            keytip_prefix: String::new(),
+            keytips: crate::keytips::Phase::Off,
+            alt_pressed: false,
+            alt_chord_used: false,
+            dark_page: false,
+            text_boundaries: true,
+            caret_animation: true,
+            keyboard: wordcraft_engine::KeyMap::default(),
+            ribbon: wordcraft_engine::RibbonLayout::default(),
+            caption_labels: Vec::new(),
+            saved_lists: Vec::new(),
+            thai_font_notice_off: false,
+            ink_pens: Vec::new(),
+            initials: String::new(),
+            options_pane: "general".into(),
+            recent_count: 12,
+            remember_recent: true,
+            check_updates: false,
+            update_asked: false,
+            update_checked_on: String::new(),
+            update_skipped: String::new(),
+            mini_toolbar: true,
+            font_download_notice: true,
+            alignment_guides: true,
+            start_screen: true,
+            print_backgrounds: false,
+            update_fields_before_print: false,
+            dictionary: Vec::new(),
+        }
+    }
+}
+
+impl UiState {
+    /// Read `ui.json` leniently: a setting with a value of the wrong type (or a newer or older
+    /// version's idea of it) falls back to its default instead of discarding every setting.
+    /// `None` only when the file isn't a JSON object.
+    pub fn from_json(bytes: &[u8]) -> Option<UiState> {
+        let mut v: Value = serde_json::from_slice(bytes).ok()?;
+        if !v.is_object() {
+            return None;
+        }
+        migrate_units(&mut v);
+        Some(options::lenient(&v))
+    }
+
+    /// How many recent documents to list.
+    pub fn recent_shown(&self) -> usize {
+        self.recent_count.min(MAX_RECENT)
+    }
+}
+
+/// Settings saved before #838 kept the measurement unit as `editing.units`, which defaulted to
+/// inches; it now lives in `editing.measurementUnits`, and no value there is centimetres (UNITS.1).
+/// A unit other than inches under the old key was the user's own choice, so it carries over (an
+/// inch value can't be told from the old default, so it becomes centimetres).
+fn migrate_units(v: &mut Value) {
+    let Some(editing) = v.get_mut("editing").and_then(Value::as_object_mut) else { return };
+    if editing.contains_key("measurementUnits") {
+        return;
+    }
+    if let Some(old) = editing.get("units").and_then(Value::as_str).filter(|u| *u != "inches") {
+        let old = Value::String(old.to_string());
+        editing.insert("measurementUnits".into(), old);
+    }
+}
+
+/// The application.
+pub struct WordApp {
+    pub session: Session,
+    pub ui: UiState,
+    pub services: Services,
+    pending_clipboard: Option<(String, u64, wordcraft_doc::Pos, wordcraft_doc::Pos, std::sync::mpsc::Receiver<Result<Value, String>>)>,
+    pub printing: printing::State,
+    print_feedback_seen: Option<printing::Feedback>,
+    pub canvas: canvas::CanvasState,
+    /// Content control frames, check boxes and lists on the page.
+    pub controls: content_controls::ControlUi,
+    pub dialog: Option<dialogs::Dialog>,
+    /// Table Properties shows column widths on the page as they're typed (owner, 2026-11-17):
+    /// the document before the dialog's first change, and what was last applied over it.
+    pub(crate) table_preview: Option<dialogs::TablePreview>,
+    /// The grid columns of the caret's table that Table Properties is adjusting, tinted on the
+    /// page while it is open.
+    pub(crate) column_highlight: Vec<usize>,
+    /// The Table pane's border pen: what Border Painter and the line buttons draw with.
+    pub border_pen: table_pen::BorderPen,
+    /// The Colors dialog (More Colors…), shown above any other dialog (#606).
+    pub colors: Option<colors::ColorsDialog>,
+    /// The Restrict Editing pane (#412).
+    pub restrict: dialogs_review::RestrictPane,
+    /// The Table of Contents pane (owner, 2026-11-22).
+    pub lists_pane: lists_pane::ListsPane,
+    pub status_msg: Option<(String, f64)>,
+    pub previews: previews::Previews,
+    /// Media key of the picture a pending Change Picture replaces (#147).
+    pub change_picture_target: Option<String>,
+    /// Web: a recipient list was asked for (Select Recipients › Use an Existing List…), so the
+    /// next text file from the picker loads as recipients instead of opening (#240).
+    pub recipient_list_pending: bool,
+    /// The font database's [`generation`](wordcraft_fonts::FontDb::generation) last seen: when
+    /// fonts are added or removed (by any route) the font lists and the layout are refreshed.
+    font_generation: u64,
+    /// A file picked for the open dialog (Templates and Add-ins › Attach…, Organizer ›
+    /// Browse…); the dialog takes it on its next frame.
+    pub(crate) dialog_pick: Option<String>,
+    /// macOS: the window has no title bar; leave room for the traffic lights.
+    pub integrated_titlebar: bool,
+    /// macOS: the title bar's height and where its content starts, around the traffic lights.
+    pub mac_titlebar: chrome::MacTitleBar,
+    control_rx: Option<std::sync::mpsc::Receiver<ControlRequest>>,
+    shot_token: u64,
+    queued_shots: Vec<(u64, f64, u32)>,
+    pending_shots: Vec<(u64, Option<String>, std::sync::mpsc::Sender<Value>, f64)>,
+    pub(crate) synthetic: Vec<egui::Event>,
+    /// macOS: the primary button went down with Control, so it is being read as the secondary.
+    control_click: bool,
+    /// Badge rects recorded during layout for the current keytip phase (cleared by `logic`, painted by `show`).
+    pub(crate) keytip_rects: Vec<(egui::Rect, String)>,
+    /// The tab strip's tabs in order this frame, File first: a number keytip picks the tab at its
+    /// index (`krub_icons::tab_keys`).
+    pub(crate) keytip_tabs: Vec<String>,
+    /// The Navigation pane's search box takes the keyboard on its next frame (Ctrl+F, #712).
+    pub(crate) nav_search_focus: bool,
+    styled: bool,
+    /// The CJK face order the installed UI fonts use (Chinese first, or Japanese first).
+    fonts_hans: bool,
+    /// Whether the installed UI fonts use the Korean CJK face order.
+    fonts_korean: bool,
+    /// Whether the installed UI fonts include an installed CJK fallback font (#241).
+    fonts_system_cjk: bool,
+    /// CJK text is (about to be) on screen in a non-CJK interface, e.g. the language names in
+    /// File ▸ Options: load the installed CJK fallback font if no embedded face covers it.
+    pub(crate) want_system_cjk: bool,
+    /// The update check: in progress, and a newer release found ([`updates`]).
+    pub(crate) updates: updates::UpdateState,
+    /// Whether the start-up update check was considered yet.
+    pub(crate) update_started: bool,
+    /// The side panels are still to be set as File › Options › Show at start says, on the first
+    /// frame that knows the window's size ([`WordApp::show_startup_panels`]).
+    pub(crate) startup_panels_pending: bool,
+    /// The document (id, revision) whose comment text [`WordApp::ensure_comment_fonts`] last
+    /// looked at.
+    comment_fonts_for: Option<(u64, u64)>,
+    fonts_frames: u32,
+    /// The effective interface theme last installed in egui ([`theme::apply`]).
+    applied_theme: Option<theme::Appearance>,
+    /// The display scale (native pixels per point) seen in the last frame, 1.0 before the first;
+    /// `ui.interfaceSize` reports the size Auto draws at with it.
+    native_scale: f32,
+    /// A pre-#822 interface size (percent on top of the display scale) waiting for the first frame
+    /// that knows the display's scale, to become the absolute size it drew at
+    /// ([`theme::migrate_legacy_interface_size`]).
+    legacy_interface_size: Option<f64>,
+    /// The desktop's light/dark choice, watched while the app runs (Linux has no winit answer).
+    desktop_theme: desktop_theme::DesktopTheme,
+    /// The last answer [`desktop_theme`] gave, so a frame that asks costs nothing.
+    desktop_dark: Option<bool>,
+    /// The interface language whose editing language the session last got ([`i18n::Lang::editing_lang`]).
+    applied_editing: Option<i18n::Lang>,
+    /// What the system last said about its animation effects ([`Services::animations_enabled`]).
+    system_animations: Option<bool>,
+    /// Whether egui's own animations were last switched on or off ([`theme::apply_animations`]).
+    applied_animations: Option<bool>,
+    pub frame_ms: f64,
+    /// The window title last sent; a viewport command schedules a repaint, so only send changes.
+    sent_title: String,
+    /// Full screen as last asked of the window, and as the window last reported it (#980).
+    sent_full_screen: bool,
+    seen_full_screen: Option<bool>,
+    /// Nothing else (a dialog, menu, keytips, the File tab) is open to take Escape this frame, so
+    /// Escape may leave full screen. Read before anything handles the frame's keys.
+    escape_free: bool,
+    pub quit_requested: bool,
+    pub autosave: bool,
+    /// The document's fonts that aren't installed, for the status bar and the font box, and the
+    /// layout they were read from (#4770).
+    pub missing_fonts: crate::chrome::MissingFontsMemo,
+    /// The documents (by id) the missing-fonts box has been considered for
+    /// ([`font_download::tick`]).
+    pub(crate) font_notice_seen: Vec<u64>,
+    /// Whether that box comes up by itself ([`WordApp::tell_about_font_downloads`]).
+    pub(crate) font_notices: bool,
+    pub word_count: (u64, usize),
+    last_autosave: f64,
+    /// The tab shown before the Equation tab came up (restored when editing ends).
+    pub(crate) equation_prev_tab: Option<String>,
+    /// The tab before a header or footer was entered (the Header & Footer tab replaces it).
+    pub(crate) hf_prev_tab: Option<String>,
+    /// SmartArt Text Pane: the item last focused (Promote, Demote and Add Shape act on it) and
+    /// the item being typed in (its keystrokes join one undo step).
+    pub smart_art_item: Option<usize>,
+    pub(crate) smart_art_typing: Option<usize>,
+    /// The tab shown before Outline view brought up the Outlining tab (restored when it closes).
+    pub(crate) outline_prev_tab: Option<String>,
+    /// Zotero commands in flight (`ui.zotero.*`).
+    pub zotero: zotero::ZoteroLink,
+    /// The egui context, once the first frame has run (background work wakes the UI with it).
+    pub(crate) ctx: Option<egui::Context>,
+    /// Read Aloud: the start of the sentence the caret was last moved to, and the last error shown.
+    pub(crate) read_aloud_at: Option<wordcraft_engine::doc::Pos>,
+    pub(crate) read_aloud_error: Option<String>,
+    /// The file the document was last explicitly saved to in this session; AutoSave writes only
+    /// there. A file that was merely opened isn't rewritten until the user saves it: saving drops
+    /// whatever WordCraft can't represent (content controls, charts, macros…).
+    autosave_path: Option<std::path::PathBuf>,
+    /// Web: saves the browser's picker hasn't finished yet ([`async_saves`], #1315).
+    saves_in_flight: Vec<SaveInFlight>,
+    /// Web: the command a Save Changes prompt held back until its picker save ends (#1315).
+    awaiting_save: Option<AwaitingSave>,
+    /// The file dialog the host is showing, and what its answer is for ([`file_dialogs`]).
+    file_dialog: Option<file_dialogs::PendingDialog>,
+    /// The built-in file browser, when it is open, and the folder it showed last (#576).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) file_browser: file_browser::State,
+    /// File › Info: the property field being typed in and the document revision after its last
+    /// keystroke, so one visit's keystrokes make a single undo step (and anything else in
+    /// between, such as an Undo, starts a new one).
+    pub(crate) info_editing: Option<(&'static str, u64)>,
+    recovery_seen: bool,
+    /// Whether the Thai document font was looked for at launch ([`dialogs::Dialog::MissingFont`]).
+    /// The browser has no installed fonts to look in.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    font_checked: bool,
+    /// Web: whether each document (by id) asks for a font a browser often lacks ([`HINTED_FONTS`]),
+    /// looked up once; and the documents whose hint was closed.
+    font_hint: Option<(u64, Option<&'static str>)>,
+    font_hint_closed: Vec<u64>,
+    /// The fonts hinted about: [`HINTED_FONTS`] (a test names one that is never installed).
+    hinted_fonts: &'static [&'static str],
+    /// Started on the Start screen with nothing to open (#1129): the id of the placeholder
+    /// blank document the session holds until the user creates or opens one. While it is still
+    /// the session's document, no document is open: the window shows no page and only the File
+    /// tab, Help and settings work. See [`WordApp::has_document`].
+    no_document: Option<u64>,
+}
+
+/// The answer to "Do you want to save changes?" (`ui.saveChanges`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveChoice {
+    Save,
+    DontSave,
+    Cancel,
+}
+
+impl SaveChoice {
+    pub fn parse(s: &str) -> Option<SaveChoice> {
+        Some(match s {
+            "save" => SaveChoice::Save,
+            "dontSave" => SaveChoice::DontSave,
+            "cancel" => SaveChoice::Cancel,
+            _ => return None,
+        })
+    }
+}
+
+impl WordApp {
+    pub fn new(session: Session, services: Services) -> Self {
+        // Numeral › System follows the system locale, found here rather than in layout.
+        if let Some(tag) = sys_locale::get_locale() {
+            wordcraft_engine::set_system_locale(&tag);
+        }
+        WordApp {
+            session,
+            ui: UiState::default(),
+            services,
+            pending_clipboard: None,
+            printing: Default::default(),
+            print_feedback_seen: None,
+            canvas: canvas::CanvasState::default(),
+            controls: Default::default(),
+            dialog: None,
+            table_preview: None,
+            column_highlight: Vec::new(),
+            border_pen: Default::default(),
+            colors: None,
+            restrict: Default::default(),
+            lists_pane: Default::default(),
+            status_msg: None,
+            previews: previews::Previews::default(),
+            integrated_titlebar: false,
+            mac_titlebar: chrome::MacTitleBar::default(),
+            control_rx: None,
+            shot_token: 0,
+            queued_shots: Vec::new(),
+            pending_shots: Vec::new(),
+            synthetic: Vec::new(),
+            control_click: false,
+            keytip_rects: Vec::new(),
+            keytip_tabs: Vec::new(),
+            nav_search_focus: false,
+            styled: false,
+            fonts_hans: false,
+            fonts_korean: false,
+            fonts_system_cjk: false,
+            want_system_cjk: false,
+            updates: updates::UpdateState::default(),
+            update_started: false,
+            startup_panels_pending: false,
+            comment_fonts_for: None,
+            fonts_frames: 0,
+            applied_theme: None,
+            native_scale: 1.0,
+            legacy_interface_size: None,
+            // Inert until the app binary calls `watch_desktop_theme`.
+            desktop_theme: desktop_theme::DesktopTheme::default(),
+            desktop_dark: None,
+            applied_editing: None,
+            system_animations: None,
+            applied_animations: None,
+            frame_ms: 0.0,
+            sent_title: String::new(),
+            sent_full_screen: false,
+            seen_full_screen: None,
+            escape_free: false,
+            quit_requested: false,
+            autosave: true,
+            missing_fonts: Default::default(),
+            font_notice_seen: Vec::new(),
+            font_notices: false,
+            word_count: (0, 0),
+            last_autosave: 0.0,
+            equation_prev_tab: None,
+            hf_prev_tab: None,
+            smart_art_item: None,
+            smart_art_typing: None,
+            outline_prev_tab: None,
+            zotero: zotero::ZoteroLink::default(),
+            ctx: None,
+            read_aloud_at: None,
+            read_aloud_error: None,
+            autosave_path: None,
+            saves_in_flight: Vec::new(),
+            awaiting_save: None,
+            change_picture_target: None,
+            recipient_list_pending: false,
+            font_generation: wordcraft_fonts::FontDb::global().generation(),
+            dialog_pick: None,
+            file_dialog: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            file_browser: file_browser::State::default(),
+            info_editing: None,
+            recovery_seen: false,
+            font_checked: false,
+            font_hint: None,
+            font_hint_closed: Vec::new(),
+            hinted_fonts: HINTED_FONTS,
+            no_document: None,
+        }
+    }
+
+    pub fn with_control(mut self, rx: std::sync::mpsc::Receiver<ControlRequest>) -> Self {
+        self.control_rx = Some(rx);
+        self
+    }
+
+    /// Start-up with no document to open (#766): show File › Home (Blank document, the templates
+    /// and Recent), as Word starts, when the Start screen setting is on (the default). No document
+    /// is open until the user picks Blank document or a template or opens a file (#1129): Esc or
+    /// the back arrow shows an empty window with the ribbon greyed out, as Word does. Hosts call
+    /// this after [`WordApp::apply_prefs`] when they have nothing to open; [`WordApp::new`] never
+    /// does, so tests, `ui_shot` and windows opened for a document start in the editor. Returns
+    /// whether the Start screen shows.
+    pub fn start_screen(&mut self) -> bool {
+        if self.ui.start_screen {
+            self.ui.backstage = true;
+            self.ui.backstage_page = "home".into();
+            self.no_document = Some(self.session.document_id());
+        }
+        self.ui.start_screen
+    }
+
+    /// Whether a document is open: false from a Start screen launch until the user creates or
+    /// opens one (#1129).
+    pub fn has_document(&self) -> bool {
+        self.no_document != Some(self.session.document_id())
+    }
+
+    /// Preferences to save between runs: the UI state plus the current user name and editing
+    /// preferences.
+    pub fn prefs(&self) -> UiState {
+        let mut ui = self.ui.clone();
+        ui.author = self.session.author.clone();
+        ui.initials = self.session.initials.clone();
+        ui.dictionary = wordcraft_engine::proof::user_dictionary();
+        ui.editing = self.session.prefs.clone();
+        ui.read_aloud_rate = self.session.read_aloud.rate();
+        ui.read_aloud_skip_citations = self.session.read_aloud.skip_citations;
+        ui.dark_page = self.session.view.dark_mode;
+        ui.text_boundaries = self.session.view.text_boundaries;
+        ui.keyboard = self.session.keymap.clone();
+        ui.ribbon = self.session.ribbon.clone();
+        ui.ink_pens = self.session.view.draw.pens.clone();
+        ui
+    }
+
+    /// Restore preferences saved by [`WordApp::prefs`].
+    pub fn apply_prefs(&mut self, ui: UiState) {
+        self.ui = ui;
+        self.ui.backstage = false;
+        // Word opens on Home every launch, so the tab `ui.json` holds is not restored. Going File
+        // and back to the editor within the run still returns to the tab that was showing.
+        self.ui.tab = DEFAULT_TAB.into();
+        // A `ui.json` from before the theme setting: its dark-mode switch picks Dark or Light.
+        if let Some(dark) = self.ui.legacy_dark.take() {
+            self.ui.theme = if dark { theme::Appearance::Dark } else { theme::Appearance::Light };
+        }
+        // A `ui.json` from before #822: its interface size was on top of the display scale, so it
+        // becomes absolute on the first frame that knows that scale (`logic`). A chosen `uiScale`
+        // (the current key) wins; "auto" can't be told from a missing key, so the old size does.
+        self.legacy_interface_size =
+            self.ui.legacy_interface_size.take().filter(|_| self.ui.interface_size.is_auto()).and_then(|old| theme::legacy_interface_percent(&old));
+        // The session owns the name from here on; `prefs` copies it back when saving.
+        let author = std::mem::take(&mut self.ui.author);
+        if !author.trim().is_empty() {
+            self.session.author = author;
+        }
+        self.session.initials = std::mem::take(&mut self.ui.initials).chars().take(wordcraft_engine::cmd::options::MAX_INITIALS_CHARS).collect();
+        for w in std::mem::take(&mut self.ui.dictionary).iter().take(MAX_DICTIONARY) {
+            let w = w.trim();
+            if !w.is_empty() && w.chars().count() <= wordcraft_engine::cmd::options::MAX_WORD_CHARS {
+                wordcraft_engine::proof::add_word(w);
+            }
+        }
+        self.session.prefs = std::mem::take(&mut self.ui.editing);
+        // The blank document made before the preferences were read starts in the saved default font.
+        self.session.apply_default_font_to_blank();
+        // The saved dictionaries folder (#1063) is searched from the start.
+        if let Some(f) = self.session.prefs.dictionaries_folder.as_deref() {
+            wordcraft_engine::cmd::options::use_dictionaries_folder(Some(f));
+        }
+        self.session.read_aloud.set_rate(self.ui.read_aloud_rate);
+        self.session.read_aloud.skip_citations = self.ui.read_aloud_skip_citations;
+        self.session.view.dark_mode = self.ui.dark_page;
+        self.session.view.text_boundaries = self.ui.text_boundaries;
+        // Keys for commands this version doesn't have are dropped.
+        self.session.keymap = std::mem::take(&mut self.ui.keyboard);
+        let reg = self.session.registry.clone();
+        self.session.keymap.retain_known(&reg);
+        // So are ribbon and toolbar commands.
+        self.session.ribbon = std::mem::take(&mut self.ui.ribbon);
+        self.session.ribbon.retain_known(&reg);
+        self.session.view.draw.pens = std::mem::take(&mut self.ui.ink_pens);
+        self.ui.pinned_fonts = krub_icons::fonts::sanitized(std::mem::take(&mut self.ui.pinned_fonts));
+    }
+
+    /// At launch (the desktop app, the web page): set the side panels as File › Options › General
+    /// › Show at start says, once the first frame knows the window's size. The setting wins over
+    /// how the panels were left last time; during the run the bar's buttons and View › Navigation
+    /// Pane show and hide them freely.
+    pub fn show_startup_panels(&mut self) {
+        self.startup_panels_pending = true;
+    }
+
+    /// Select the picture or icon the person just inserted or pasted, so it shows its handles.
+    /// `insert.picture` leaves the caret after it, which scripts and agents keep so their next
+    /// typing doesn't replace it (#965).
+    pub(crate) fn select_inserted_picture(&mut self, r: &Result<Value, String>) {
+        if !r.as_ref().is_ok_and(|v| v.get("media").is_some() && v.get("canvasMember").is_none()) || !self.session.sel.is_collapsed() {
+            return;
+        }
+        let end = self.session.sel.focus.clone();
+        let Some(off) = end.off.checked_sub(wordcraft_doc::para::OBJ.len_utf8()) else { return };
+        let start = wordcraft_doc::Pos { off, ..end.clone() };
+        if self.session.doc.para_at(&start).and_then(|p| p.object_at(off)).is_some_and(|o| o.is_drawing()) {
+            self.session.sel = wordcraft_engine::Selection { anchor: start, focus: end };
+        }
+    }
+
+    /// Run a command the user asked for (ribbon, shortcut, Backstage, file drop). New, Open,
+    /// Close, Envelopes, Labels and Finish & Merge on a document with unsaved changes first ask
+    /// Save / Don't Save / Cancel, and the command runs once that is answered (`ui.saveChanges`).
+    pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        if system_clipboard::is_paste(id)
+            && params.as_object().is_some_and(|p| p.is_empty())
+            && let Some(read) = self.services.read_clipboard_async.as_ref()
+        {
+            self.pending_clipboard =
+                Some((id.to_owned(), self.session.document_id(), self.session.sel.anchor.clone(), self.session.sel.focus.clone(), read()));
+            return Ok(json!({"pending": "clipboard"}));
+        }
+        // A selected list number takes the font formatting itself ([`number_select`]).
+        if let Some(r) = number_select::route(self, id, &params) {
+            return r;
+        }
+        if id == "file.recover" && params.as_object().is_none_or(|p| p.is_empty()) {
+            self.ui.backstage = true;
+            self.ui.backstage_page = "recover".into();
+        }
+        if let Some(r) = self.open_in_new_window(id, &params) {
+            return r;
+        }
+        // A button whose command needs input the user hasn't given yet opens its dialog (#240).
+        if let Some(name) = input_dialog(id, &params)
+            && widgets::enabled(self, id)
+        {
+            self.dialog = dialogs::Dialog::open(name, self);
+            return Ok(json!({"pending": name}));
+        }
+        if (self.session.dirty || self.save_unconfirmed()) && discards_document(id, &params) {
+            let name = self.prompt_name();
+            self.dialog = Some(dialogs::Dialog::SaveChanges {
+                name,
+                then: id.to_string(),
+                params,
+                document: self.session.document_id(),
+                message: String::new(),
+            });
+            return Ok(json!({"pending": "saveChanges"}));
+        }
+        // The ribbon and context-menu Paste commands send no text: read the system clipboard's, as
+        // Ctrl+V's paste event carries it (#584), and its HTML and RTF, which egui's paste event
+        // doesn't carry (#687).
+        let mut params = params;
+        if let Some(r) = system_clipboard::fill(self, id, &mut params) {
+            return r;
+        }
+        // Paste without system clipboard text: a picture there is newer than our own copy (copying
+        // here replaces it with text), so it wins (#45).
+        if id == "edit.paste"
+            && params.get("text").is_none()
+            && let Some(r) = paste_picture::paste(self)
+        {
+            return r;
+        }
+        let r = self.execute_user(id, params);
+        if matches!(id, "insert.picture" | "insert.icon") {
+            self.select_inserted_picture(&r);
+        }
+        let r = system_clipboard::explain(self, id, r);
+        // Check Accessibility shows its findings in the Accessibility pane, kept up to date there.
+        if id == "file.accessibility" && r.is_ok() {
+            self.session.view.accessibility_pane = true;
+        }
+        // Match Fields and Check for Errors show what they found.
+        if let Ok(v) = &r
+            && let Some(d) = dialogs::Dialog::report(id, v)
+        {
+            self.dialog = Some(d);
+        }
+        r
+    }
+
+    /// Run a command for a script or an agent (control channel, MCP bridge): never asks first.
+    /// UI-level commands (`ui.*`) are handled here, the rest by the engine.
+    pub fn execute(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        // A pending Change Picture only survives until the next action (#147).
+        if !matches!(id, "ui.changePicture" | "picture.change" | "insert.picture") {
+            self.change_picture_target = None;
+        }
+        if !matches!(id, "ui.openRecipientList" | "mailings.recipients") {
+            self.recipient_list_pending = false;
+        }
+        // No document open (#1129): only the commands that open or create one, Help, and the
+        // settings work.
+        if !self.has_document() && !works_without_document(id) {
+            let e = tl!("No document is open. Create a document or open one first.").to_string();
+            self.status(e.clone());
+            return Err(e);
+        }
+        if let Some(r) = self.ui_command(id, &params) {
+            return r;
+        }
+        if id == "file.autosave" {
+            return self.set_autosave(&params);
+        }
+        if let Some(r) = table_pen::toggle(self, id, &params) {
+            return r;
+        }
+        let ctx = self.ctx.clone();
+        if let Some(r) = zotero::command(self, id, &params, ctx.as_ref()) {
+            if let Err(e) = &r {
+                self.status(e.clone());
+            }
+            return r;
+        }
+        // Web: Save (menu, Ctrl+S, toolbar) of a document opened from Google Drive goes back there.
+        if id == "file.save"
+            && params.get("path").is_none()
+            && params.get("password").is_none_or(Value::is_null)
+            && let Some(name) = self.drive_file_name()
+        {
+            return self.save_to_drive(&name);
+        }
+        // Web: saving and exporting become downloads.
+        if self.services.download.is_some() && matches!(id, "file.save" | "file.saveAs" | "file.exportPdf" | "file.exportPng") {
+            let name = params.get("path").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.default_save_name());
+            let name = if id == "file.exportPdf" && !name.ends_with(".pdf") { format!("{name}.pdf") } else { name };
+            // A save with a password encrypts this and later saves (`file.save`'s `password`).
+            if matches!(id, "file.save" | "file.saveAs")
+                && let Some(pw) = params.get("password").filter(|v| !v.is_null())
+            {
+                if !wordcraft_engine::io::can_encrypt(&name) || pw.as_str().is_none_or(str::is_empty) {
+                    return Err("only Word documents (.docx, .docm, .dotx, .dotm) can be saved with a password, and it can't be empty".into());
+                }
+                self.session.run("file.encrypt", &json!({"password": pw})).map_err(|e| e.to_string())?;
+            }
+            // Like a failed native save, a failed serialization or download keeps the save stamps
+            // (from WordCraft #6824).
+            let before_stamp = (
+                self.session.doc.settings.zoom,
+                self.session.doc.core.last_modified_by.clone(),
+                self.session.doc.core.created.clone(),
+                self.session.doc.core.modified.clone(),
+                self.session.doc.core.revision,
+            );
+            // A save is a save, download or not: advance the revision and modified stamp (#262).
+            if matches!(id, "file.save" | "file.saveAs") {
+                self.session.stamp_save();
+            }
+            // Word documents are encrypted with the document's password, if it has one.
+            let password =
+                if matches!(id, "file.save" | "file.saveAs") { self.session.password.as_ref().map(wordcraft_engine::Password::as_str) } else { None };
+            let opts = wordcraft_engine::cmd::file::export_options(&self.session, &params);
+            let bytes = match wordcraft_engine::io::save_bytes_with(&name, &self.session.doc, password, &opts) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.restore_save_stamp(before_stamp);
+                    return Err(error);
+                }
+            };
+            // A ticket left over from an earlier call isn't this save's.
+            let saves = self.services.async_saves.clone();
+            if let Some(saves) = &saves {
+                let _ = saves.take_started();
+            }
+            if let Some(d) = &self.services.download
+                && let Err(e) = d(&name, &bytes)
+            {
+                self.restore_save_stamp(before_stamp);
+                let msg = i18n::fmt(tl!("Couldn't download {name}: {error}"), &[("name", &name), ("error", &e)]);
+                log::error!("download of {name} failed: {e}");
+                self.status(msg.clone());
+                return Err(msg);
+            }
+            // An export is a copy, and so is a save in a format that doesn't keep everything (a
+            // page image, plain text): the document itself still has unsaved changes.
+            let marked_saved = matches!(id, "file.save" | "file.saveAs") && keeps_everything(&name);
+            if marked_saved {
+                self.session.dirty = false;
+            }
+            // The browser's picker writes the file later (#1315): until it says how that went,
+            // the document's save isn't confirmed.
+            if let Some(ticket) = saves.as_ref().and_then(async_saves::AsyncSaves::take_started) {
+                let document = self.session.document_id();
+                self.saves_in_flight.push(SaveInFlight { ticket, name: name.clone(), document, marked_saved });
+                return Ok(json!({"downloaded": name, "bytes": bytes.len(), "pendingSave": ticket}));
+            }
+            return Ok(json!({"downloaded": name, "bytes": bytes.len()}));
+        }
+        let document = self.session.document_id();
+        let old_path = self.session.path.clone();
+        let r = self.session.run(id, &params).map_err(|e| e.to_string());
+        // Copy and Cut put what they took on the system clipboard, whichever control ran them
+        // (the ribbon, a context menu, the native menu, or the Cmd+C/X event). Only the key event
+        // used to write it, so a Cut button deleted the words without copying them.
+        if matches!(id, "edit.copy" | "edit.cut")
+            && let Ok(v) = &r
+            && let Some(ctx) = &ctx
+        {
+            // Its HTML too when it has some (an equation as MathML, #816).
+            crate::system_clipboard::put_result(self, ctx, v);
+        }
+        // When the document has been replaced (not when Open only showed its picker), a pending
+        // "Save changes?" and AutoSave's go-ahead were both about the old one.
+        if self.session.document_id() != document {
+            self.autosave_path = None;
+            if matches!(self.dialog, Some(dialogs::Dialog::SaveChanges { .. })) {
+                self.dialog = None;
+            }
+            crate::table_pen::stop(self);
+        }
+        // An explicit save to the document's own file lets AutoSave keep writing there.
+        if let Ok(v) = &r
+            && matches!(id, "file.save" | "file.saveAs")
+            && v.get("saved").and_then(Value::as_bool) == Some(true)
+            && v.get("path").and_then(Value::as_str).map(std::path::Path::new) == self.session.path.as_deref()
+        {
+            self.autosave_path = self.session.path.clone();
+        }
+        // A renamed file is the same file: AutoSave keeps covering it, and Recent drops the old name.
+        if r.is_ok()
+            && id == "file.rename"
+            && let Some(old) = old_path.filter(|old| self.session.path.as_ref() != Some(old))
+        {
+            if self.autosave_path.as_ref() == Some(&old) {
+                self.autosave_path = self.session.path.clone();
+            }
+            let old = old.to_string_lossy();
+            self.ui.recent.retain(|r| *r != old);
+        }
+        if let Ok(v) = &r {
+            self.keep_web_font(id, &params, v);
+        }
+        self.after_command(id);
+        if let Err(e) = &r {
+            self.status(e.clone());
+        }
+        r
+    }
+
+    /// Web: store a font added from bytes, or forget the removed ones ([`Services::store_font`]).
+    fn keep_web_font(&self, id: &str, params: &Value, result: &Value) {
+        match id {
+            "font.add" => {
+                if let (Some(store), Some(file), Some(data)) =
+                    (&self.services.store_font, result.get("file").and_then(Value::as_str), params.get("data").and_then(Value::as_str))
+                    && let Some(bytes) = wordcraft_engine::cmd::insert::base64_decode(data)
+                {
+                    store(file, &bytes);
+                }
+            }
+            "font.remove" => {
+                if let Some(forget) = &self.services.forget_font {
+                    for f in result.get("removed").and_then(Value::as_array).into_iter().flatten() {
+                        if let Some(file) = f.get("file").and_then(Value::as_str) {
+                            forget(file);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Fonts were added or removed (a command, the web shell loading stored fonts): lay out
+    /// again and refresh the font lists and their previews.
+    fn watch_fonts(&mut self, ctx: &egui::Context) {
+        let db = wordcraft_fonts::FontDb::global();
+        let generation = db.generation();
+        if generation == self.font_generation {
+            return;
+        }
+        self.font_generation = generation;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.styled = false;
+        }
+        self.session.relayout();
+        self.previews.fonts_changed(ctx, db.user_fonts().iter().flat_map(|f| f.families()));
+        ctx.request_repaint();
+    }
+
+    /// Answer the Save Changes prompt: Save (through Save As for a new document) and carry on,
+    /// carry on without saving, or cancel. A failed or cancelled save cancels too.
+    fn answer_save_changes(&mut self, choice: SaveChoice) -> Result<Value, String> {
+        let Some(dialogs::Dialog::SaveChanges { then, params, document, .. }) = self.dialog.take() else {
+            return Err("no Save Changes prompt is open".into());
+        };
+        if document != self.session.document_id() {
+            return Err("the document the prompt asked about has been replaced".into());
+        }
+        let go = match choice {
+            SaveChoice::Cancel => false,
+            SaveChoice::DontSave => {
+                // Not saving lets the changes go: their recovery copy goes too.
+                if let Err(e) = self.session.discard_recovery_copy() {
+                    log::warn!("recovery: {e}");
+                }
+                true
+            }
+            // A new document: ask where through Save As; the command runs once that has saved,
+            // which with the desktop's non-blocking dialog is on a later frame (#94).
+            SaveChoice::Save if self.session.path.is_none() && self.services.download.is_none() => {
+                return match self.save_as(file_dialogs::AfterSave::Continue { then, params, document }) {
+                    file_dialogs::Asked::Done(r) => r,
+                    file_dialogs::Asked::Pending => Ok(json!({"pending": "saveAs"})),
+                    file_dialogs::Asked::Busy => Ok(json!({"done": false})),
+                };
+            }
+            SaveChoice::Save => match self.save_for_prompt() {
+                Ok(PromptSave::Saved) => true,
+                Ok(PromptSave::NotSaved) => false,
+                // The browser's picker finishes later: the command waits for it (#1315).
+                Ok(PromptSave::Later(ticket)) => {
+                    let rev = self.session.rev();
+                    self.awaiting_save = Some(AwaitingSave { ticket, then, params, document, rev });
+                    self.status(tl!("Waiting for the save to finish…"));
+                    return Ok(json!({"pending": "save"}));
+                }
+                Err(error) => return Err(self.save_failed(&error, then, params, document)),
+            },
+        };
+        if !go {
+            return Ok(json!({"done": false}));
+        }
+        self.execute_user(&then, params).map(|r| json!({"done": true, "result": r}))
+    }
+
+    /// Open and New in a window of their own, like Word, when this window already holds a
+    /// document: anything but the untouched blank one a window starts with, which they replace.
+    /// `None` runs the command here (no `new_window` service, a template, bytes or a password
+    /// to open with). A file already open in this window just stays.
+    fn open_in_new_window(&mut self, id: &str, params: &Value) -> Option<Result<Value, String>> {
+        let spawn = self.services.new_window.as_ref()?;
+        let untouched = self.session.path.is_none()
+            && !self.session.dirty
+            && !self.session.can_undo()
+            && self.session.doc.plain_text(wordcraft_doc::StoryRef::Body).trim().is_empty();
+        if !self.has_document() || untouched {
+            return None;
+        }
+        let r = match id {
+            "file.open" => {
+                let path = params.get("path")?.as_str()?;
+                if params.get("data").is_some() || params.get("password").is_some() {
+                    return None;
+                }
+                if self.session.path.as_deref() == Some(std::path::Path::new(path)) {
+                    return Some(Ok(json!({"alreadyOpen": path})));
+                }
+                spawn(Some(path)).map(|()| json!({"newWindow": path}))
+            }
+            "file.new" if params.get("template").and_then(Value::as_str).is_none_or(|t| t == "blank") => {
+                spawn(None).map(|()| json!({"newWindow": null}))
+            }
+            _ => return None,
+        };
+        self.ui.backstage = false;
+        if let Err(e) = &r {
+            self.status(e.clone());
+        }
+        Some(r)
+    }
+
+    /// [`WordApp::execute`] for something the user did: a document that turns out to be
+    /// password-protected asks for the password (and opens with it) instead of failing (#55).
+    pub(crate) fn execute_user(&mut self, id: &str, params: Value) -> Result<Value, String> {
+        let retry = (id == "file.open").then(|| params.clone());
+        let r = self.execute(id, params);
+        if let (Err(e), Some(params)) = (&r, retry)
+            && wordcraft_engine::io::needs_password(e)
+        {
+            let path = params.get("path").and_then(Value::as_str).unwrap_or("");
+            let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
+            self.dialog = Some(dialogs::Dialog::Password { name, params, password: Default::default(), message: String::new() });
+            return Ok(json!({"pending": "password"}));
+        }
+        r
+    }
+
+    /// Save before New/Open/Close (and the mailings that replace the document): true once the
+    /// document is safely written. A save in a format that doesn't keep everything (a page
+    /// image, plain text) writes a copy and leaves the document unsaved, so it doesn't count:
+    /// the command is cancelled and the document stays. A save that fails (no permission, the
+    /// file locked by another app, a missing folder) is the save's error ([`Self::save_failed`]
+    /// tells the user).
+    /// In the browser the save picker may write the file later ([`PromptSave::Later`], #1315).
+    fn save_for_prompt(&mut self) -> Result<PromptSave, String> {
+        let v = self.execute("file.save", json!({}))?;
+        let saved = v.get("saved").and_then(Value::as_bool) == Some(true) || v.get("downloaded").is_some();
+        if !self.safely_saved(saved) {
+            return Ok(PromptSave::NotSaved);
+        }
+        Ok(match v.get("pendingSave").and_then(Value::as_u64) {
+            Some(ticket) => PromptSave::Later(ticket),
+            None => PromptSave::Saved,
+        })
+    }
+
+    /// The Google Drive file this document was opened from, when it can be saved back there.
+    pub(crate) fn drive_file_name(&self) -> Option<String> {
+        self.services.google_drive.as_ref().and_then(|drive| (drive.linked_name)(self.session.document_id()))
+    }
+
+    /// Replace the document's Google Drive file with it. The upload finishes later; the host marks
+    /// the document saved only then, and only if it hasn't changed meanwhile, so a Save Changes
+    /// prompt doesn't count this as saved and New/Open/Close wait.
+    pub(crate) fn save_to_drive(&mut self, name: &str) -> Result<Value, String> {
+        self.session.stamp_save();
+        let password = self.session.password.as_ref().map(wordcraft_engine::Password::as_str);
+        let opts = wordcraft_engine::cmd::file::export_options(&self.session, &json!({}));
+        let bytes = wordcraft_engine::io::save_bytes_with(name, &self.session.doc, password, &opts)?;
+        let (document, revision) = (self.session.document_id(), self.session.rev());
+        if let Some(drive) = &self.services.google_drive {
+            (drive.save_over)(document, revision, bytes);
+        }
+        self.ui.backstage = false;
+        self.canvas.want_focus = true;
+        Ok(json!({"googleDrive": name}))
+    }
+
+    /// Web: a save of this document is still in the browser's picker (#1315). The document
+    /// looks saved, but nothing is written yet, so New/Open ask first.
+    fn save_unconfirmed(&self) -> bool {
+        let document = self.session.document_id();
+        self.saves_in_flight.iter().any(|s| s.marked_saved && s.document == document)
+    }
+
+    /// The document's name as the Save Changes prompt shows it: its file's name, else its title.
+    fn prompt_name(&self) -> String {
+        self.session.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| self.title_stem())
+    }
+
+    /// Save (or Save As) from the Save Changes prompt failed (#1445): say so plainly on the status
+    /// bar and in the prompt, which comes back for Save again, Don't Save or Cancel, with the
+    /// held-back command (`then`) still waiting. Nothing closes and nothing is discarded. Returns
+    /// the message, the prompt answer's error.
+    pub(crate) fn save_failed(&mut self, error: &str, then: String, params: Value, document: u64) -> String {
+        let name = self.prompt_name();
+        let message = i18n::fmt(tl!("Couldn't save {name}, so it is still open and nothing was lost: {error}"), &[("name", &name), ("error", error)]);
+        log::error!("save from the Save Changes prompt failed: {error}");
+        self.prompt_again(message, then, params, document)
+    }
+
+    /// The Save Changes prompt comes back with `message` (also on the status bar), the held-back
+    /// command still waiting, if the document is still the one it asked about. Returns `message`.
+    fn prompt_again(&mut self, message: String, then: String, params: Value, document: u64) -> String {
+        self.status(message.clone());
+        if document == self.session.document_id() {
+            let name = self.prompt_name();
+            self.dialog = Some(dialogs::Dialog::SaveChanges { name, then, params, document, message: message.clone() });
+        }
+        message
+    }
+
+    /// Read how the saves that finished later ended (#1315). Called every frame.
+    /// A save that didn't write the file leaves the document it was for unsaved again (only that
+    /// document: one that has replaced it since is left alone). The command a Save Changes prompt
+    /// held back runs once its save is written and closed, if the document is still the same and
+    /// unchanged since; a cancelled or failed save brings the prompt back with the reason.
+    pub(crate) fn settle_async_saves(&mut self) {
+        let Some(saves) = self.services.async_saves.clone() else { return };
+        for (ticket, outcome) in saves.take_finished() {
+            let current = self.session.document_id();
+            if let Some(i) = self.saves_in_flight.iter().position(|s| s.ticket == ticket) {
+                let save = self.saves_in_flight.swap_remove(i);
+                match &outcome {
+                    async_saves::SaveOutcome::Saved => log::info!("saved {} through the save picker", save.name),
+                    async_saves::SaveOutcome::Cancelled | async_saves::SaveOutcome::Failed(_) => {
+                        if save.marked_saved && save.document == current {
+                            self.session.dirty = true;
+                        }
+                    }
+                }
+                if let async_saves::SaveOutcome::Failed(error) = &outcome {
+                    let msg = i18n::fmt(tl!("Couldn't download {name}: {error}"), &[("name", &save.name), ("error", error)]);
+                    log::error!("the save picker couldn't save {}: {error}", save.name);
+                    self.status(msg);
+                }
+            }
+            let Some(wait) = self.awaiting_save.take_if(|w| w.ticket == ticket) else { continue };
+            if wait.document != current {
+                log::info!("the document a held-back {} was for has been replaced; dropped", wait.then);
+                continue;
+            }
+            match outcome {
+                // Only when nothing changed since and no later save of it is still unconfirmed.
+                async_saves::SaveOutcome::Saved if !self.session.dirty && self.session.rev() == wait.rev && !self.save_unconfirmed() => {
+                    if let Err(e) = self.execute_user(&wait.then, wait.params) {
+                        self.status(e);
+                    }
+                }
+                // Edited while the picker was open (those edits may not be written yet): ask again.
+                async_saves::SaveOutcome::Saved => {
+                    let name = self.prompt_name();
+                    self.dialog = Some(dialogs::Dialog::SaveChanges {
+                        name,
+                        then: wait.then,
+                        params: wait.params,
+                        document: wait.document,
+                        message: String::new(),
+                    });
+                }
+                async_saves::SaveOutcome::Cancelled => {
+                    let name = self.prompt_name();
+                    let message = i18n::fmt(tl!("Saving {name} was cancelled, so it is still open and nothing was lost."), &[("name", &name)]);
+                    self.prompt_again(message, wait.then, wait.params, wait.document);
+                }
+                async_saves::SaveOutcome::Failed(error) => {
+                    self.save_failed(&error, wait.then, wait.params, wait.document);
+                }
+            }
+        }
+    }
+
+    /// Whether a save before New/Open/Close counts: it happened, and kept everything.
+    fn safely_saved(&mut self, saved: bool) -> bool {
+        if saved && self.session.dirty {
+            self.status(tl!("That format doesn't keep everything, so the document is still open. Save it as a Word document (.docx) to go on."));
+            return false;
+        }
+        saved
+    }
+
+    /// The window's close button (or the system) asked to quit. Returns true to let the window
+    /// close; with unsaved changes it asks first and returns false.
+    pub fn close_requested(&mut self) -> bool {
+        if self.printing.busy() {
+            self.status(tl!("Wait for the print job to finish submitting before closing."));
+            return false;
+        }
+        // No document open (#1129): nothing to save.
+        if self.quit_requested || !self.session.dirty || !self.has_document() {
+            return true;
+        }
+        let _ = self.run("file.close", json!({}));
+        false
+    }
+
+    fn after_command(&mut self, id: &str) {
+        options::sync(self);
+        self.canvas.caret_visible_since = now_ms();
+        if id == "view.outline" {
+            self.ui.nav_tab = "headings".into();
+        }
+        if matches!(id, "view.readColumnWidth" | "view.readTextSize" | "view.readLineSpacing") {
+            self.canvas.read_force_reflow = true;
+        }
+        if id == "view.readMode" {
+            self.canvas.read_first_visible = None;
+        }
+        // Drawing leaves the caret where it was: following it would pull the view off the ink.
+        if self.session.selects_whole_story() || id == "select.all" {
+            self.canvas.scroll_to_caret = false;
+        } else if !id.starts_with("view.") && !id.starts_with("document.") && !id.starts_with("format.state") && !id.starts_with("draw.") {
+            self.canvas.scroll_to_caret = true;
+        }
+        for req in std::mem::take(&mut self.session.ui_requests) {
+            self.handle_request(&req);
+        }
+        if let Some(p) = self.session.path.as_ref().map(|p| p.to_string_lossy().to_string())
+            && self.ui.remember_recent
+            && self.ui.recent.first() != Some(&p)
+        {
+            self.ui.recent.retain(|r| *r != p);
+            self.ui.recent.insert(0, p);
+            self.ui.recent.truncate(MAX_RECENT);
+        }
+        if !self.session.status.is_empty() {
+            // Engine messages are English; the catalog translates the ones it knows.
+            let s = std::mem::take(&mut self.session.status);
+            let s = tl!(&s).to_string();
+            self.status(s);
+        }
+        if matches!(id, "table.deleteTable")
+            || (self.canvas.table_tool == Some(crate::table_pen::TableTool::Erase) && self.session.sel.focus.path.cell().is_none())
+        {
+            crate::table_pen::stop(self);
+        }
+    }
+
+    /// Requests commands make of the UI (open a dialog…).
+    fn handle_request(&mut self, req: &Value) {
+        // Ctrl+F: type straight into the Navigation pane's search box (#712).
+        if req.get("focus").and_then(Value::as_str) == Some("navSearch") {
+            self.nav_search_focus = true;
+        }
+        if let Some(what) = req.get("open").and_then(Value::as_str) {
+            match what {
+                "openFile" => self.open_dialog(),
+                "saveAs" => {
+                    self.save_as_dialog();
+                }
+                "insertPicture" => self.pick_picture(),
+                "addFont" => self.pick_font(),
+                "loadSystemFonts" => self.load_system_fonts(),
+                "print" => {
+                    self.ui.backstage = true;
+                    self.ui.backstage_page = "print".into();
+                }
+                "options" => {
+                    self.ui.backstage = true;
+                    self.ui.backstage_page = "options".into();
+                    if let Some(pane) = req.get("pane").and_then(Value::as_str) {
+                        self.ui.options_pane = pane.into();
+                    }
+                }
+                "pasteSpecial" => self.dialog = Some(dialogs::Dialog::paste_special(self, req)),
+                other => self.dialog = dialogs::Dialog::open(other, self),
+            }
+        }
+        if req.get("close").is_some() {
+            self.quit_requested = true;
+        }
+    }
+
+    /// Follow the desktop's light/dark choice while the app runs (Linux, where winit reports no
+    /// system theme; see [`desktop_theme`]). The desktop app calls this once at start-up; unit
+    /// tests and `ui_shot` don't, so what they draw doesn't depend on the host's desktop theme.
+    pub fn watch_desktop_theme(&mut self, ctx: &egui::Context) {
+        let ctx = ctx.clone();
+        self.desktop_theme = desktop_theme::DesktopTheme::start(move || ctx.request_repaint());
+    }
+
+    /// Whether the interface theme setting currently resolves to dark (`System` asks the OS).
+    pub fn ui_is_dark(&self) -> bool {
+        self.ui.theme.is_dark(self.ctx.as_ref().and_then(|ctx| system_theme(ctx, self.desktop_dark)))
+    }
+
+    /// Whether animation effects are on: the Animation effects setting, where `System` follows
+    /// what the system last reported (on when it reports nothing).
+    pub fn animations_on(&self) -> bool {
+        self.ui.animations.enabled(self.system_animations)
+    }
+
+    /// What the system last said about its animation effects (`None`: it doesn't say).
+    pub fn system_animations(&self) -> Option<bool> {
+        self.system_animations
+    }
+
+    /// Ask the host for the system's animation setting.
+    fn read_system_animations(&mut self) {
+        self.system_animations = self.services.animations_enabled.as_ref().and_then(|ask| ask());
+    }
+
+    /// Commands that live in the UI layer.
+    fn ui_command(&mut self, id: &str, p: &Value) -> Option<Result<Value, String>> {
+        let s = |k: &str| p.get(k).and_then(Value::as_str);
+        Some(Ok(match id {
+            "ui.tab" => {
+                let tab = s("tab").unwrap_or("Home").to_string();
+                if tab == "File" {
+                    self.ui.backstage = true;
+                } else {
+                    self.ui.tab = tab;
+                    self.ui.backstage = false;
+                }
+                json!({"tab": self.ui.tab})
+            }
+            // The right-hand side panel: `{"value": false}` folds it to its strip, `true`
+            // unfolds it, no value toggles.
+            "ui.sidePanel" => {
+                let Some(ctx) = self.ctx.clone() else { return Some(Err("the window isn't open yet".into())) };
+                let open = p.get("value").and_then(Value::as_bool).unwrap_or(crate::panes::right_collapsed(&ctx));
+                crate::panes::set_right_collapsed(&ctx, !open);
+                json!({"value": open})
+            }
+            // Navigation pane tab: headings, pages or results. Opens the pane. `"columns": 1 | 2`
+            // shows the page thumbnails as single pages or as facing pages (remembered).
+            "ui.navTab" => {
+                let tab = s("tab").unwrap_or("headings");
+                if !matches!(tab, "headings" | "pages" | "results") {
+                    return Some(Err(format!("unknown Navigation tab {tab:?}: use headings, pages or results")));
+                }
+                if let Some(c) = p.get("columns") {
+                    let (Some(n @ (1 | 2)), Some(ctx)) = (c.as_u64(), self.ctx.clone()) else {
+                        return Some(Err("columns is 1 or 2, once the window is open".into()));
+                    };
+                    crate::panes::set_two_columns(&ctx, n == 2);
+                }
+                self.ui.nav_tab = tab.into();
+                self.session.view.nav_pane = true;
+                json!({"tab": tab})
+            }
+            "ui.backstage" => {
+                self.ui.backstage = p.get("value").and_then(Value::as_bool).unwrap_or(!self.ui.backstage);
+                if let Some(pg) = s("page") {
+                    self.ui.backstage_page = pg.into();
+                }
+                if let Some(pane) = s("pane") {
+                    self.ui.options_pane = pane.into();
+                }
+                json!({"backstage": self.ui.backstage})
+            }
+            "ui.printPreview" => {
+                let open = p.get("value").and_then(Value::as_bool).unwrap_or(true);
+                if open {
+                    self.ui.print.preview_return_to_print = p.get("returnToPrint").and_then(Value::as_bool).unwrap_or(false);
+                    if self.ui.backstage_page != "printPreview" {
+                        self.ui.print.preview_prev_page = self.ui.backstage_page.clone();
+                    }
+                    self.ui.backstage = true;
+                    self.ui.backstage_page = "printPreview".into();
+                } else if self.ui.print.preview_return_to_print {
+                    self.ui.backstage_page = "print".into();
+                } else {
+                    self.ui.backstage = false;
+                    // The File tab opens the page it last showed, so not the preview.
+                    let prev = std::mem::take(&mut self.ui.print.preview_prev_page);
+                    self.ui.backstage_page = if prev.is_empty() || prev == "printPreview" { "info".into() } else { prev };
+                }
+                json!({"printPreview": open})
+            }
+            "ui.dialog" if s("name") == Some("colors") => {
+                // The font colour's More Colors… (#606); `tab`: standard or custom.
+                let target = colors::Target::cmd("format.color").remember(colors::Remember::FontColor);
+                let current =
+                    self.session.run("format.state", &json!({})).ok().and_then(|st| st.get("color").and_then(Value::as_str).and_then(colors::parse));
+                let mut d = colors::ColorsDialog::new(current, target);
+                if s("tab") == Some("custom") {
+                    d.tab = colors::ColorsTab::Custom;
+                }
+                self.colors = Some(d);
+                json!({"dialog": "colors"})
+            }
+            "ui.dialog" => {
+                self.dialog = dialogs::Dialog::open(s("name").unwrap_or(""), self);
+                // New / Modify Table Style can open on a part (`"part": "firstRow"`…).
+                if let Some(dialogs::Dialog::TableStyle { region, .. }) = &mut self.dialog
+                    && let Some(part) = s("part").and_then(wordcraft_engine::cmd::table_style::part_named)
+                {
+                    *region = dialogs_table_style::part_index(part);
+                }
+                json!({"dialog": self.dialog.as_ref().map(|d| d.name())})
+            }
+            // References › Manage Table of Contents: the Table of Contents pane, on `kind`
+            // (contents, figures or tables) if given; `value` false closes it.
+            "ui.listsPane" => {
+                if p.get("value").and_then(Value::as_bool) == Some(false) {
+                    self.lists_pane.open = false;
+                } else {
+                    self.lists_pane.open_on(s("kind").and_then(wordcraft_engine::cmd::ref_lists::Kind::from_name));
+                }
+                json!({"listsPane": self.lists_pane.open})
+            }
+            "ui.closeDialog" => {
+                self.dialog = None;
+                self.colors = None;
+                json!({})
+            }
+            // Save as Picture (owner, 2026-11-20): the selected picture's own bytes, as a download
+            // on the web or to a file picked on the desktop.
+            "ui.savePicture" => return Some(self.save_picture()),
+            // Insert › QR Code and a link's right-click menu (QR.1).
+            "ui.qrCode" => {
+                self.dialog = Some(qr::open(self));
+                json!({"dialog": "qrCode"})
+            }
+            "ui.changePicture" => {
+                let Some(media) = self.selected_picture_media() else {
+                    return Some(Err("select a picture first".into()));
+                };
+                self.change_picture_target = Some(media);
+                self.pick_picture();
+                json!({"pending": self.change_picture_target.is_some()})
+            }
+            // The page's context menu at the caret, as Shift+F10 or the Menu key opens it (#821).
+            "ui.contextMenu" => {
+                self.canvas.context_menu_from_keys = true;
+                self.canvas.want_focus = true;
+                json!({"pending": "contextMenu"})
+            }
+            "ui.collapseRibbon" => {
+                self.ui.ribbon_collapsed = !self.ui.ribbon_collapsed;
+                json!({"collapsed": self.ui.ribbon_collapsed})
+            }
+            "ui.keytips" => {
+                if let Some(v) = p.get("value") {
+                    let Some(enabled) = v.as_bool() else { return Some(Err("`value` must be a boolean".into())) };
+                    self.ui.keytips_enabled = enabled;
+                    if !enabled {
+                        self.ui.keytips = keytips::Phase::Off;
+                        self.ui.keytip_prefix.clear();
+                    }
+                }
+                json!({"enabled": self.ui.keytips_enabled})
+            }
+            "ui.dark" => {
+                // A manual Light/Dark switch (toggles what is shown when no value is given).
+                let dark = p.get("value").and_then(Value::as_bool).unwrap_or(!self.ui_is_dark());
+                self.ui.theme = if dark { theme::Appearance::Dark } else { theme::Appearance::Light };
+                json!({"dark": dark, "theme": self.ui.theme.code()})
+            }
+            "ui.reportProblem" => {
+                // Open the Report a problem form in a new tab, with the version and browser filled in.
+                let browser = self.services.browser_info.clone().unwrap_or_default();
+                match report::report_url(env!("CARGO_PKG_VERSION"), &browser) {
+                    Some(url) => {
+                        self.canvas.open_url = Some(url.clone());
+                        json!({"url": url})
+                    }
+                    None => return Some(Err("no problem-report form is configured".into())),
+                }
+            }
+            "ui.theme" => {
+                // `light`, `dark` or `system` (follow the OS appearance); no value reads it.
+                if let Some(v) = s("value") {
+                    match theme::Appearance::from_code(v) {
+                        Some(a) => self.ui.theme = a,
+                        None => return Some(Err(format!("unknown theme {v:?}; use light, dark or system"))),
+                    }
+                }
+                json!({"theme": self.ui.theme.code(), "dark": self.ui_is_dark()})
+            }
+            "ui.bandColor" => {
+                // The band's colour: navy, teal, forest, plum, maroon or graphite; no value reads it.
+                if let Some(v) = s("value") {
+                    match theme::BandColor::from_code(v) {
+                        Some(c) => self.ui.band_color = c,
+                        None => return Some(Err(format!("unknown band colour {v:?}; use navy, teal, forest, plum, maroon or graphite"))),
+                    }
+                }
+                json!({"color": self.ui.band_color.code()})
+            }
+            "ui.bandMotif" => {
+                // The band's Thai motif: none, prajamYam, krajang, kanKhod, pikul or phaKhaoMa; no
+                // value reads it.
+                if let Some(v) = s("value") {
+                    match theme::BandMotif::from_code(v) {
+                        Some(m) => self.ui.band_motif = m,
+                        None => return Some(Err(format!("unknown motif {v:?}; use none, prajamYam, krajang, kanKhod, pikul or phaKhaoMa"))),
+                    }
+                }
+                json!({"motif": self.ui.band_motif.code()})
+            }
+            "ui.interfaceSize" => {
+                // `auto` (the display scale the system reports) or an absolute size in percent,
+                // 50–300 (clamped); no value reads it. `percent` in the result is the size the
+                // interface is drawn at. Document zoom is `view.zoom` and stays as it is.
+                if let Some(v) = p.get("percent").or_else(|| p.get("value")) {
+                    let size = match v.as_str() {
+                        Some(a) if a.trim().eq_ignore_ascii_case("auto") => Some(theme::InterfaceSize::AUTO),
+                        Some(t) => t.trim().trim_end_matches('%').trim().parse::<f64>().ok().and_then(theme::InterfaceSize::from_percent),
+                        None => v.as_f64().and_then(theme::InterfaceSize::from_percent),
+                    };
+                    match size {
+                        Some(size) => {
+                            self.ui.interface_size = size;
+                            self.legacy_interface_size = None;
+                        }
+                        None => {
+                            return Some(Err(format!(
+                                "`percent` must be \"auto\" or a number from {} to {}",
+                                theme::InterfaceSize::MIN,
+                                theme::InterfaceSize::MAX
+                            )));
+                        }
+                    }
+                }
+                let size = self.ui.interface_size;
+                json!({"auto": size.is_auto(), "percent": size.drawn_percent(self.native_scale)})
+            }
+            "ui.animations" => {
+                // `system` (follow the system's animation setting), `on` or `off`; no value reads
+                // it. `enabled` is what that comes to now, `system` what the system reports.
+                if let Some(v) = s("value") {
+                    match theme::Animations::from_code(v) {
+                        Some(a) => self.ui.animations = a,
+                        None => return Some(Err(format!("unknown animations setting {v:?}; use system, on or off"))),
+                    }
+                }
+                self.read_system_animations();
+                json!({"animations": self.ui.animations.code(), "enabled": self.animations_on(), "system": self.system_animations})
+            }
+            "ui.pointer" => {
+                // `system` or a KrubOffice pointer (`white`, `cat`…); no value reads it.
+                if let Some(v) = s("value") {
+                    match pointer::Pointer::from_code(v) {
+                        Some(ptr) => self.ui.pointer = ptr,
+                        None => {
+                            return Some(Err(format!(
+                                "unknown pointer {v:?}; use system, white, black, gold, large, cat, rabbit, chick or elephant"
+                            )));
+                        }
+                    }
+                }
+                json!({"pointer": self.ui.pointer.code()})
+            }
+            "ui.localRecovery" => {
+                if let Some(value) = p.get("value") {
+                    let Some(enabled) = value.as_bool() else {
+                        return Some(Err("`value` must be true or false".into()));
+                    };
+                    self.ui.local_recovery = enabled;
+                }
+                json!({"enabled": self.ui.local_recovery})
+            }
+            "ui.recoveryDrafts" => {
+                if let Some(recovery) = &self.services.browser_recovery {
+                    (recovery.manage)();
+                }
+                json!({"available": self.services.browser_recovery.is_some()})
+            }
+            "ui.language" => {
+                // `auto` (follow the system) or a language code; anything else is an error.
+                if let Some(v) = s("value") {
+                    match i18n::normalize_pref(v) {
+                        Some(code) => self.ui.language = code.to_string(),
+                        None => {
+                            let codes: Vec<&str> = i18n::Lang::all().map(i18n::Lang::code).collect();
+                            return Some(Err(format!("unknown language `{v}`; use auto or one of {}", codes.join(", "))));
+                        }
+                    }
+                }
+                let lang = i18n::Lang::from_pref(&self.ui.language);
+                json!({"language": self.ui.language, "effective": lang.code(), "available": i18n::Lang::all().map(|l| json!({"code": l.code(), "name": l.name()})).collect::<Vec<_>>()})
+            }
+            "ui.recoveryDiscard" => {
+                if let Some(answer) = s("answer") {
+                    let Some(dialogs::Dialog::DiscardRecovery { id, .. }) = self.dialog.clone() else {
+                        return Some(Err("no recovery discard is pending".into()));
+                    };
+                    match answer {
+                        "cancel" => {
+                            self.dialog = None;
+                            json!({"discarded": false})
+                        }
+                        "discard" => {
+                            let result = self.execute("file.recover", json!({"discard": id}));
+                            if result.is_ok() {
+                                self.dialog = None;
+                            }
+                            return Some(result);
+                        }
+                        _ => return Some(Err("`answer` must be discard or cancel".into())),
+                    }
+                } else {
+                    let Some(id) = s("id") else {
+                        return Some(Err("`id` is required".into()));
+                    };
+                    let Some(info) = self.session.recovery_documents().into_iter().find(|d| d.id == id) else {
+                        return Some(Err("no such recovery copy".into()));
+                    };
+                    self.dialog = Some(dialogs::Dialog::DiscardRecovery { id: info.id, name: info.name });
+                    json!({"pending": "discardRecovery"})
+                }
+            }
+            "ui.saveChanges" => {
+                let Some(choice) = s("answer").and_then(SaveChoice::parse) else {
+                    return Some(Err("`answer` must be save, dontSave or cancel".into()));
+                };
+                return Some(self.answer_save_changes(choice));
+            }
+            "ui.openFileDialog" => {
+                self.open_dialog();
+                json!({})
+            }
+            // The built-in file browser (#576), for when the system's file dialog doesn't show up
+            // (desktop only): `purpose` is document (default), picture, recipients or save. A system
+            // dialog still waiting for an answer is given up as cancelled.
+            #[cfg(not(target_arch = "wasm32"))]
+            "ui.fileBrowser" => {
+                self.browse_builtin(s("purpose").unwrap_or("document"));
+                json!({"open": self.file_browser.open.is_some()})
+            }
+            // Mailings › Select Recipients › Use an Existing List…: pick a CSV/TSV/text file and
+            // load it as the mail-merge recipients. Opens system UI, like `ui.openFileDialog`.
+            "ui.openRecipientList" => {
+                self.pick_recipient_list();
+                json!({"pending": self.recipient_list_pending})
+            }
+            // Native printing submits the selected queue on a worker; the browser owns its dialog.
+            "ui.printSettings" => return Some(printing::settings(&mut self.printing, p, self.services.printers.as_ref())),
+            "ui.print" | "ui.printSubmit" => return Some(self.print_to_system(p)),
+            // File › Options › General › Make WordCraft the default… changes the user's system
+            // default apps (Linux) or opens system settings (Windows), so only a click on that
+            // button does it ([`WordApp::make_default_app`]); scripts, the control channel and
+            // MCP get an error.
+            "ui.makeDefaultApp" => {
+                return Some(Err(
+                    "making KhianKrub the default app needs a click in File › Options › General; scripts and agents can't change system defaults"
+                        .into(),
+                ));
+            }
+            "ui.caretAnimation" => {
+                // File › Options › Advanced › Animation: `value` true or false turns the caret's
+                // glide and fading blink on or off; no value reads it.
+                match p.get("value") {
+                    None => {}
+                    Some(Value::Bool(on)) => self.ui.caret_animation = *on,
+                    Some(_) => return Some(Err("`value` must be true or false".into())),
+                }
+                json!({"caretAnimation": self.ui.caret_animation})
+            }
+            "ui.checkForUpdates" => {
+                // Help › Check for Updates: ask GitHub now; the answer shows the update bar or a
+                // status message.
+                return Some(updates::command(self, &json!({"action": "check"})));
+            }
+            "ui.update" => {
+                // The update bar's buttons: `action` download, skip or close (check asks now).
+                return Some(updates::command(self, p));
+            }
+            "ui.checkUpdates" => {
+                // File › Options › General: `value` true or false; no value reads it.
+                match p.get("value") {
+                    None => {}
+                    Some(Value::Bool(on)) => {
+                        self.ui.check_updates = *on;
+                        // A choice made here answers the one-time question too.
+                        self.ui.update_asked = true;
+                    }
+                    Some(_) => return Some(Err("`value` must be true or false".into())),
+                }
+                json!({"checkUpdates": self.ui.check_updates})
+            }
+            "ui.recentRemove" => {
+                // File › Home and Open: take one document (`path`) off the recent list. The file
+                // itself is untouched.
+                let Some(path) = s("path") else { return Some(Err("`path` (string) is required".into())) };
+                self.ui.recent.retain(|r| r != path);
+                json!({"recent": self.ui.recent})
+            }
+            "ui.recentClear" => {
+                // File › Home and Open › Clear all: empty the recent list; no file is touched.
+                self.ui.recent.clear();
+                json!({"recent": self.ui.recent})
+            }
+            "ui.rememberRecent" => {
+                // File › Options › Advanced: `value` true or false; false also clears the list.
+                // No value reads it.
+                match p.get("value") {
+                    None => {}
+                    Some(Value::Bool(on)) => {
+                        self.ui.remember_recent = *on;
+                        if !on {
+                            self.ui.recent.clear();
+                        }
+                    }
+                    Some(_) => return Some(Err("`value` must be true or false".into())),
+                }
+                json!({"rememberRecent": self.ui.remember_recent})
+            }
+            "ui.alignmentGuides" => {
+                // File › Options › Advanced › Editing: `value` true or false turns snapping to
+                // alignment guides while moving pictures and shapes on or off; no value reads it.
+                match p.get("value") {
+                    None => {}
+                    Some(Value::Bool(on)) => self.ui.alignment_guides = *on,
+                    Some(_) => return Some(Err("`value` must be true or false".into())),
+                }
+                json!({"alignmentGuides": self.ui.alignment_guides})
+            }
+            "ui.startScreen" => {
+                // File › Options › General › Start-up (#766): `value` true or false turns showing
+                // File › Home at start-up on or off; no value reads it.
+                match p.get("value") {
+                    None => {}
+                    Some(Value::Bool(on)) => self.ui.start_screen = *on,
+                    Some(_) => return Some(Err("`value` must be true or false".into())),
+                }
+                json!({"startScreen": self.ui.start_screen})
+            }
+            // Shape Format › Text › Create Link: the next click on an empty text box links the
+            // selected box to it (`shape.link` with that box as the target); Esc cancels.
+            // Picture Format › Size › Crop: crop mode on the selected picture, or off (`crop`).
+            "ui.crop" => match crop::toggle(self) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            },
+            "ui.linkTextBox" => {
+                let from = wordcraft_engine::cmd::objects::text_box_target(&self.session).filter(|_| widgets::enabled(self, "shape.link"));
+                let Some((pos, _)) = from else { return Some(Err("select a text box that isn't linked yet first".into())) };
+                self.canvas.link_from = Some(pos);
+                self.status(tl!("Click the empty text box the text should continue in (Esc cancels)"));
+                json!({"pending": "link"})
+            }
+            _ => return None,
+        }))
+    }
+
+    /// Submit the selected print job; the implementation lives beside its localized controls.
+    fn print_to_system(&mut self, p: &Value) -> Result<Value, String> {
+        printing::submit(self, p)
+    }
+
+    /// File › Options › General › Make WordCraft the default…: hand over to the host's
+    /// [`Services::make_default_app`] and say in the status bar what happened. An error when the
+    /// host has no hook (web, macOS). Only the button calls this: it is deliberately not a
+    /// command, so nothing programmatic (control channel, MCP, macros) can change system defaults.
+    pub(crate) fn make_default_app(&mut self) -> Result<Value, String> {
+        let Some(hook) = self.services.make_default_app.as_ref() else {
+            return Err("KhianKrub can't change the default apps here; use your system's settings".into());
+        };
+        match hook() {
+            Ok(DefaultApp::SettingsOpened) => {
+                self.status(tl!("In Default apps, choose KhianKrub for the document types you want it to open."));
+                Ok(json!({"settingsOpened": true}))
+            }
+            Ok(DefaultApp::MadeDefault) => {
+                self.status(tl!("KhianKrub is now the default app for Word documents."));
+                Ok(json!({"default": true}))
+            }
+            Err(e) => {
+                log::warn!("make default app: {e}");
+                let msg = i18n::fmt(tl!("Couldn't make KhianKrub the default: {error}"), &[("error", &e)]);
+                self.status(msg.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    pub fn status(&mut self, s: impl Into<String>) {
+        let s = s.into();
+        // A change a locked object refused also shows on the object (its badge and a note).
+        if krub_icons::object_lock::is_lock_error(&s) {
+            krub_icons::object_lock::ask();
+        }
+        self.status_msg = Some((s, now_ms()));
+    }
+
+    /// A file that wouldn't open (#1103): log it, and say on the status bar which file and why,
+    /// whatever handed it over (the command line, a macOS open event, a drop). Returns the message.
+    pub fn report_open_failure(&mut self, path: &str, error: &str) -> String {
+        log::warn!("{path}: {error}");
+        let msg = i18n::fmt(tl!("Couldn't open {path}: {error}"), &[("path", path), ("error", error)]);
+        self.status(msg.clone());
+        msg
+    }
+
+    /// Media key of the selected picture, if any.
+    /// Save as Picture: the selected picture in its own format, named "Picture" in the
+    /// interface's language ("รูปภาพ.png").
+    fn save_picture(&mut self) -> Result<Value, String> {
+        let Some((name, bytes)) = wordcraft_engine::cmd::objects::selected_picture_file(&self.session) else {
+            return Err(tl!("Select a picture first.").to_string());
+        };
+        let ext = name.rsplit_once('.').map_or("png", |(_, e)| e);
+        let name = format!("{}.{ext}", tl!("Picture"));
+        if let Some(d) = &self.services.download {
+            return match d(&name, &bytes) {
+                Ok(()) => Ok(json!({"downloaded": name, "bytes": bytes.len()})),
+                Err(e) => {
+                    let msg = i18n::fmt(tl!("Couldn't download {name}: {error}"), &[("name", &name), ("error", &e)]);
+                    self.status(msg.clone());
+                    Err(msg)
+                }
+            };
+        }
+        match self.ask_file(file_dialogs::FileDialogRequest::Save { name }, file_dialogs::AfterPick::SavePicture) {
+            file_dialogs::Asked::Done(r) => r,
+            file_dialogs::Asked::Pending => Ok(json!({"pending": "savePicture"})),
+            file_dialogs::Asked::Busy => Ok(json!({"done": false})),
+        }
+    }
+
+    pub(crate) fn selected_picture_media(&self) -> Option<String> {
+        match wordcraft_engine::cmd::objects::selected(&self.session) {
+            Some((_, wordcraft_doc::para::InlineObject::Image { media, .. })) => Some(media),
+            _ => None,
+        }
+    }
+
+    /// Inserting a picture selects it, and the next insert would replace it. When several images
+    /// arrive in one drop, put the caret after the picture placed by the previous file (#1592).
+    fn caret_after_placed_picture(&mut self, placed: bool) {
+        if placed {
+            self.session.sel.anchor = self.session.sel.focus.clone();
+        }
+    }
+
+    /// Whether `r` placed a picture in the text (and selected it). One taken into a selected
+    /// Drawing Canvas leaves the canvas selected, so the next file of the drop joins it too.
+    fn placed_in_text(r: &Result<Value, String>) -> bool {
+        r.as_ref().is_ok_and(|v| v.get("canvasMember").is_none())
+    }
+
+    /// A picked image replaces the pending Change Picture target, else it is inserted.
+    fn insert_or_change_picture(&mut self, params: Value) -> Result<Value, String> {
+        let target = std::mem::take(&mut self.change_picture_target);
+        match (target, self.selected_picture_media()) {
+            (Some(t), Some(m)) if t == m => self.run("picture.change", params),
+            _ => self.run("insert.picture", params),
+        }
+    }
+
+    /// Drop a pending Change Picture once the selection moved to another picture.
+    fn clear_stale_change_picture(&mut self) {
+        let stale = match (&self.change_picture_target, self.selected_picture_media()) {
+            (Some(t), Some(m)) => t != &m,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if stale {
+            self.change_picture_target = None;
+        }
+    }
+
+    /// Pick a recipient list (desktop: through the file dialog hook; web: it arrives through the
+    /// inbox).
+    fn pick_recipient_list(&mut self) {
+        if let Some(f) = &self.services.open_async {
+            f("recipients");
+            self.recipient_list_pending = true;
+            return;
+        }
+        let _ = self.ask_file(file_dialogs::FileDialogRequest::Open { purpose: "recipients".into() }, file_dialogs::AfterPick::Recipients);
+    }
+
+    /// Load mail-merge recipients and say how many there are. A workbook with several sheets
+    /// shows Select Table to choose one first (#334).
+    pub(crate) fn load_recipients(&mut self, params: Value) -> Result<Value, String> {
+        let r = self.run("mailings.recipients", params.clone());
+        if let Ok(v) = &r
+            && v.get("chooseSheet").and_then(Value::as_bool) == Some(true)
+        {
+            let sheets = v
+                .get("sheets")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+            self.dialog = Some(dialogs::Dialog::SelectTable { sheets, selected: 0, headers: true, message: String::new(), params });
+        } else if let Ok(v) = &r {
+            let records = v.get("records").and_then(Value::as_u64).unwrap_or(0).to_string();
+            self.status(i18n::fmt(tl!("Recipients: {count}"), &[("count", &records)]));
+        }
+        r
+    }
+
+    /// Puts back the zoom, author, dates and revision a save stamped, after the save failed.
+    #[allow(clippy::type_complexity)]
+    fn restore_save_stamp(&mut self, (zoom, by, created, modified, revision): (Option<wordcraft_doc::Zoom>, String, String, String, u32)) {
+        let doc = &mut self.session.doc;
+        doc.settings.zoom = zoom;
+        let core = &mut doc.core;
+        (core.last_modified_by, core.created, core.modified, core.revision) = (by, created, modified, revision);
+    }
+
+    /// The name Save suggests: the open file's own Word format (so a .docm keeps its macros),
+    /// otherwise .docx.
+    fn default_save_name(&self) -> String {
+        let ext = self.session.path.as_ref().and_then(|p| p.extension()).map(|e| e.to_string_lossy().to_string());
+        match ext {
+            Some(e) if wordcraft_engine::io::is_word_package(&e) => format!("{}.{e}", self.title_stem()),
+            _ => format!("{}.docx", self.title_stem()),
+        }
+    }
+
+    /// The window caption is painted with the semibold interface face (Inter). A file name in a
+    /// script those faces lack would otherwise be drawn as `?`. Borrow the document fonts'
+    /// fallback faces, as IME composition does (#565). A CJK name uses the CJK UI font instead:
+    /// those collections are too large to add here.
+    fn ensure_caption_fonts(&mut self) {
+        let stem = self.title_stem();
+        if stem.chars().any(wordcraft_fonts::is_cjk) {
+            self.want_system_cjk = true;
+        }
+        let new = theme::faces_for_preedit(&stem, &self.canvas.ime_faces, theme::caption_char_covered, |c| {
+            wordcraft_fonts::FontDb::global().fallback_for(c, u32::MAX)
+        });
+        if !new.is_empty() {
+            self.canvas.ime_faces.extend(new);
+            // Fonts are already installed for this frame's language; load the new faces too.
+            self.styled = false;
+        }
+    }
+
+    /// Comment balloons and the Comments pane draw comment text and author names with the
+    /// interface faces, which have no Arabic, Hebrew, Thai …: each such letter was drawn as a box.
+    /// Borrow the document fonts' fallback faces for them, as the caption does. Looked at once per
+    /// document revision; CJK text uses the CJK UI font instead.
+    fn ensure_comment_fonts(&mut self) {
+        let key = (self.session.document_id(), self.session.rev());
+        if self.comment_fonts_for == Some(key) {
+            return;
+        }
+        self.comment_fonts_for = Some(key);
+        let doc = &self.session.doc;
+        let mut chars = std::collections::BTreeSet::new();
+        for c in doc.comments.values() {
+            chars.extend(c.author.chars());
+            chars.extend(doc.plain_text(wordcraft_doc::StoryRef::Part(c.part)).chars());
+        }
+        if chars.iter().any(|c| wordcraft_fonts::is_cjk(*c)) {
+            self.want_system_cjk = true;
+        }
+        let text: String = chars.into_iter().collect();
+        let new = theme::faces_for_preedit(&text, &self.canvas.ime_faces, theme::caption_char_covered, |c| {
+            wordcraft_fonts::FontDb::global().fallback_for(c, u32::MAX)
+        });
+        if !new.is_empty() {
+            self.canvas.ime_faces.extend(new);
+            self.styled = false;
+        }
+    }
+
+    /// Document title for the title bar (and the suggested file name). An untitled document is
+    /// named in the interface language, as `Document1` is in English.
+    pub fn title_stem(&self) -> String {
+        let mut title = match &self.session.path {
+            Some(p) => p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| tl!("Document1").into()),
+            None => match &self.session.file_name {
+                Some(name) => name.clone(),
+                None if self.session.doc.core.title.is_empty() => tl!("Document1").into(),
+                None => self.session.doc.core.title.clone(),
+            },
+        };
+        // X11 converts window titles to C strings, which cannot contain NUL (#3634, WordCraft #4301).
+        title.retain(|c| c != '\0');
+        if title.is_empty() { tl!("Document1").into() } else { title }
+    }
+
+    /// Terminal feedback also reaches the normal window when printing starts through control.
+    pub fn poll_printing(&mut self, ctx: &egui::Context) {
+        self.printing.poll(ctx);
+        if self.printing.message == self.print_feedback_seen {
+            return;
+        }
+        self.print_feedback_seen = self.printing.message.clone();
+        let Some(message @ (printing::Feedback::Submitted(_) | printing::Feedback::Failed(_) | printing::Feedback::WorkerStopped)) =
+            self.printing.message.clone()
+        else {
+            return;
+        };
+        let text = printing::feedback(&message, |label| i18n::t(label).to_owned());
+        self.status(text);
+    }
+
+    /// Per-frame logic before layout: control requests, screenshots, shortcuts, file drops.
+    pub fn logic(&mut self, ctx: &egui::Context) {
+        if let Some((id, document, anchor, focus, result)) = self.pending_clipboard.take() {
+            match result.try_recv() {
+                Ok(Ok(payload)) if document == self.session.document_id() && anchor == self.session.sel.anchor && focus == self.session.sel.focus => {
+                    let (command, payload) =
+                        if id == "edit.paste" && payload.get("text").is_none() && payload.get("html").is_none() && payload.get("picture").is_some() {
+                            let mut payload = payload;
+                            payload["as"] = json!("picture");
+                            ("edit.pasteSpecial", payload)
+                        } else {
+                            (id.as_str(), payload)
+                        };
+                    if let Err(e) = self.run(command, payload) {
+                        self.status(e);
+                    }
+                }
+                Ok(Ok(_)) => self.status(tl!("Paste cancelled because the selection changed.")),
+                Ok(Err(e)) => self.status(tl!(&e)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.pending_clipboard = Some((id, document, anchor, focus, result)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.status(tl!("Could not read the clipboard. Use the paste keyboard shortcut."))
+                }
+            }
+        }
+        let lang = i18n::Lang::from_pref(&self.ui.language);
+        i18n::set_current(lang);
+        // New documents are written in the interface's language when WordCraft can proof it
+        // (a Polish interface: Polish spelling, grammar and hyphenation from the first word).
+        if self.applied_editing != Some(lang) {
+            self.session.set_editing_language(lang.editing_lang());
+            self.applied_editing = Some(lang);
+        }
+        options::sync(self);
+        if self.startup_panels_pending && ctx.content_rect().width() > 1.0 {
+            self.startup_panels_pending = false;
+            panes::show_at_start(self, ctx);
+        }
+        self.settle_async_saves();
+        // Chinese text wants the Chinese face before the Japanese one (one glyph style per line).
+        // An installed CJK font is read only once CJK text is shown (#241): a CJK interface, the
+        // language names in Options, or a file name the caption is drawing. A file opened later
+        // in this frame (dialog, drop, control channel) is picked up again at the end.
+        self.ensure_caption_fonts();
+        self.ensure_comment_fonts();
+        self.install_ui_fonts(ctx, lang);
+        if let Some(answer) = self.desktop_theme.take_change() {
+            self.desktop_dark = Some(answer);
+        }
+        // Both palettes are installed and egui picks one: with `System` it follows an OS appearance
+        // change live (winit reports it and repaints, #311). Where winit is silent (Linux) the
+        // desktop portal's answer fills in instead. The interface follows the Interface theme
+        // setting alone; Dark page only changes how pages are drawn (#312).
+        let effective = match self.ui.theme {
+            theme::Appearance::System if ctx.system_theme().is_none() => match self.desktop_dark {
+                Some(true) => theme::Appearance::Dark,
+                Some(false) => theme::Appearance::Light,
+                None => theme::Appearance::System,
+            },
+            other => other,
+        };
+        if self.applied_theme != Some(effective) {
+            theme::apply(ctx, effective);
+            self.applied_theme = Some(effective);
+        }
+        // The band's colour and motif, read by `Tokens::get` and the band's painters.
+        theme::set_band(ctx, self.ui.band_color, self.ui.band_motif);
+        // Interface size (#475, #822): egui's zoom factor multiplies the display scale the system
+        // reports (native pixels per point). Auto keeps that scale; a chosen size divides it back
+        // out, so "100%" is one screen pixel per point even where the system's scale is a guess.
+        // Recomputed every frame, so a move to a monitor with another scale keeps a chosen size.
+        // Keyboard zoom is off (above), so nothing else changes the factor; `set_zoom_factor`
+        // repaints only on change.
+        self.native_scale = theme::usable_scale(ctx.native_pixels_per_point().unwrap_or(1.0));
+        if let Some(native) = ctx.native_pixels_per_point()
+            && let Some(old) = self.legacy_interface_size.take()
+        {
+            self.ui.interface_size = theme::migrate_legacy_interface_size(old, native);
+        }
+        let zoom = self.ui.interface_size.zoom_factor(self.native_scale);
+        if ctx.zoom_factor() != zoom {
+            ctx.set_zoom_factor(zoom);
+        }
+        // Animation effects: the host is asked every frame what the system says (it answers from
+        // memory), so a change made in the system's settings is followed without a restart.
+        self.read_system_animations();
+        let animate = self.animations_on();
+        if self.applied_animations != Some(animate) {
+            theme::apply_animations(ctx, animate);
+            self.applied_animations = Some(animate);
+        }
+        if self.ctx.is_none() {
+            self.ctx = Some(ctx.clone());
+        }
+        self.poll_printing(ctx);
+        self.drain_control(ctx);
+        zotero::poll(self, ctx);
+        read_aloud::poll(self, ctx);
+        self.clear_stale_change_picture();
+        let _ = self.poll_file_dialog();
+        self.drain_inbox();
+        self.drain_pasted();
+        self.watch_fonts(ctx);
+        let document = self.session.document_id();
+        self.session.recovery_tick();
+        if self.session.document_id() != document {
+            self.autosave_path = None;
+            self.dialog = None;
+            self.ui.backstage = false;
+            self.canvas.want_focus = true;
+        }
+        if !self.recovery_seen && self.session.recovery_ready() {
+            self.recovery_seen = true;
+            // Only an empty start shows the page: a file opened at launch (Finder, the command
+            // line) stays in front, and the copies wait in File › Recover.
+            if !self.session.recovery_documents().is_empty() && !self.session.dirty {
+                if self.session.path.is_none() {
+                    self.ui.backstage = true;
+                    self.ui.backstage_page = "recover".into();
+                } else {
+                    self.status(tl!("Unsaved copies can be recovered from File › Recover."));
+                }
+            }
+        }
+        // New documents are in TH Sarabun New: when it isn't installed, say where to get it.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.font_checked && self.session.thai_defaults && self.dialog.is_none() {
+            self.font_checked = true;
+            if !self.ui.thai_font_notice_off && !wordcraft_fonts::FontDb::global().has_family(wordcraft_doc::styles::THAI_FONT) {
+                self.dialog = Some(dialogs::Dialog::MissingFont { dont_remind: false });
+            }
+        }
+        // A document from a file missing fonts KhianKrub knows where to get (once per document).
+        font_download::tick(self);
+        // May KhianKrub check for updates at start-up? Asked once, after anything else that
+        // opens at launch, and only where it can check (the desktop app).
+        if self.services.latest_release.is_some() && !self.ui.update_asked && self.dialog.is_none() {
+            self.ui.update_asked = true;
+            self.dialog = Some(dialogs::Dialog::UpdatePermission);
+        }
+        // A newer KhianKrub on GitHub: asked at start-up (once a day, when allowed) or from Help.
+        updates::tick(self);
+        if self.updates.pending.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        if let Some(wait) = self.session.recovery_wait() {
+            ctx.request_repaint_after(wait);
+        }
+        self.autosave_tick(now_ms());
+        if self.autosaves() && self.session.dirty {
+            ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+        }
+        self.collect_screenshots(ctx);
+        self.issue_screenshots(ctx);
+        if !self.synthetic.is_empty() {
+            ctx.request_repaint();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut placed_picture = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        for f in ctx.input(|i| i.raw.dropped_files.clone()) {
+            {
+                let path = f.path().to_string_lossy().to_string();
+                let lp = path.to_ascii_lowercase();
+                let img = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".wmf", ".emf"].iter().any(|e| lp.ends_with(e));
+                let sheet = wordcraft_engine::cmd::mailings::is_spreadsheet_name(&lp);
+                let _ = if img {
+                    self.caret_after_placed_picture(placed_picture);
+                    let r = self.run("insert.picture", json!({"path": path}));
+                    placed_picture = Self::placed_in_text(&r);
+                    r
+                } else if sheet {
+                    // A spreadsheet isn't a document: it's a recipient list (#334).
+                    self.load_recipients(json!({"path": path}))
+                } else if wordcraft_fonts::is_font_file_name(&lp) {
+                    self.run("font.add", json!({"path": path}))
+                } else {
+                    self.run("file.open", json!({"path": path}))
+                };
+            }
+        }
+        // The open above may have changed the file name the caption draws.
+        self.ensure_caption_fonts();
+        self.ensure_comment_fonts();
+        self.install_ui_fonts(ctx, lang);
+        self.report_dirty();
+    }
+
+    /// Install the interface fonts when the language, the CJK fallback, or a caption fallback
+    /// face has changed since the last install.
+    fn install_ui_fonts(&mut self, ctx: &egui::Context, lang: i18n::Lang) {
+        let system_cjk = self.fonts_system_cjk || self.want_system_cjk || lang.uses_cjk();
+        if !self.styled || lang.prefers_hans() != self.fonts_hans || lang.prefers_korean() != self.fonts_korean || system_cjk != self.fonts_system_cjk
+        {
+            theme::install_fonts_language_extra(ctx, lang.prefers_hans(), lang.prefers_korean(), system_cjk, &self.canvas.ime_faces);
+            self.fonts_hans = lang.prefers_hans();
+            self.fonts_korean = lang.prefers_korean();
+            self.fonts_system_cjk = system_cjk;
+            // Mod with -, = and 0 are Word shortcuts (optional hyphen, subscript, paragraph spacing);
+            // egui's keyboard zoom would also scale the whole window on them. Zoom is View › Zoom.
+            // egui quits on Command-Q, which is Ctrl+Q off the Mac: Word's Reset Paragraph
+            // Formatting there (#1218). Keep ⌘Q, which only the Mac sends.
+            ctx.options_mut(|o| {
+                o.zoom_with_keyboard = false;
+                o.quit_shortcuts = vec![egui::KeyboardShortcut::new(egui::Modifiers::MAC_CMD, egui::Key::Q)];
+            });
+            self.styled = true;
+        }
+    }
+
+    /// Tell the host whether the document has unsaved changes ([`Services::on_dirty`]).
+    fn report_dirty(&self) {
+        if let Some(f) = &self.services.on_dirty {
+            f(self.session.dirty);
+        }
+    }
+
+    /// Whether the document's file is one the user saved to in this session.
+    pub fn saved_here(&self) -> bool {
+        self.session.path.is_some() && self.session.path == self.autosave_path
+    }
+
+    /// Why AutoSave can't cover the document, or `None` when it can: it writes only a file the
+    /// user saved to in this session, in a format that keeps everything, and never in the browser
+    /// (a page can't write to the user's files; saving there is a download, #176).
+    pub fn autosave_block(&self) -> Option<AutoSaveBlock> {
+        if self.services.download.is_some() {
+            return Some(AutoSaveBlock::Browser);
+        }
+        let Some(path) = &self.session.path else { return Some(AutoSaveBlock::Unsaved) };
+        if !keeps_everything(&path.to_string_lossy()) {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            return Some(AutoSaveBlock::Format { name });
+        }
+        if !self.saved_here() {
+            return Some(AutoSaveBlock::NotSavedHere);
+        }
+        None
+    }
+
+    /// Whether AutoSave covers the document: it is on and nothing blocks it ([`Self::autosave_block`]).
+    pub fn autosaves(&self) -> bool {
+        self.autosave && self.autosave_block().is_none()
+    }
+
+    /// `file.autosave` (the AutoSave switch, and scripts): `value` turns AutoSave on or off;
+    /// without it, it toggles what the switch shows. Turning it on for a document AutoSave can't
+    /// cover is an error that says why, instead of a switch that is on but saves nothing (#196).
+    fn set_autosave(&mut self, params: &Value) -> Result<Value, String> {
+        let on = params.get("value").and_then(Value::as_bool).unwrap_or(!self.autosaves());
+        if on && let Some(block) = self.autosave_block() {
+            return Err(block.reason());
+        }
+        self.autosave = on;
+        self.session.autosave = on;
+        Ok(json!({"value": on}))
+    }
+
+    /// AutoSave: write a saved document a couple of seconds after the last change. A failure is
+    /// shown in the status bar and turns AutoSave off for the file until the user saves it again.
+    fn autosave_tick(&mut self, now: f64) {
+        if self.autosaves() && self.session.dirty && now - self.last_autosave > 2500.0 && now - self.canvas.caret_visible_since > 1500.0 {
+            self.last_autosave = now;
+            if let Err(e) = self.session.run("file.save", &json!({})) {
+                log::warn!("AutoSave failed: {e}");
+                self.autosave_path = None;
+                self.status(i18n::fmt(tl!("AutoSave failed: {error}. Save the document to turn AutoSave back on."), &[("error", &e.to_string())]));
+            }
+        }
+    }
+
+    /// Read a Control-click as the right-click on macOS, then inject synthetic input events from
+    /// the control channel (one pointer event per frame).
+    pub fn raw_input_hook(&mut self, raw: &mut egui::RawInput) {
+        self.raw_input_hook_for_os(raw, egui::os::OperatingSystem::from_target_os());
+    }
+
+    /// The browser host supplies the visitor's OS; wasm itself has no target OS.
+    pub fn raw_input_hook_for_os(&mut self, raw: &mut egui::RawInput, os: egui::os::OperatingSystem) {
+        if os == egui::os::OperatingSystem::Mac {
+            control_click_as_secondary(&mut raw.events, &mut self.control_click);
+        }
+        if self.synthetic.is_empty() {
+            return;
+        }
+        let n = match self.synthetic.first() {
+            Some(egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. }) => 1,
+            _ => self.synthetic.iter().position(|e| matches!(e, egui::Event::Key { pressed: false, .. })).map_or(self.synthetic.len(), |i| i + 1),
+        };
+        if let Some(egui::Event::PointerMoved(p) | egui::Event::PointerButton { pos: p, .. }) = self.synthetic.first() {
+            raw.events.push(egui::Event::PointerMoved(*p));
+        }
+        let n = n.min(self.synthetic.len());
+        raw.events.extend(self.synthetic.drain(..n));
+    }
+
+    /// Web: the font the open document asks for that isn't loaded, if it is one of [`HINTED_FONTS`].
+    /// Looked up once per document; whether the font is there is asked each time, so the hint goes
+    /// once it has been loaded.
+    fn missing_hinted_font(&mut self) -> Option<&'static str> {
+        if self.services.load_system_fonts.is_none() || !self.has_document() {
+            return None;
+        }
+        let doc = self.session.document_id();
+        if self.font_hint_closed.contains(&doc) {
+            return None;
+        }
+        if self.font_hint.is_none_or(|(d, _)| d != doc) {
+            // The document's font names, wherever they are set (runs, styles, the theme).
+            let text = serde_json::to_string(&self.session.doc).unwrap_or_default().to_lowercase();
+            let asked = self.hinted_fonts.iter().copied().find(|f| text.contains(&format!("\"{}\"", f.to_lowercase())));
+            self.font_hint = Some((doc, asked));
+        }
+        self.font_hint.and_then(|(_, f)| f).filter(|f| !wordcraft_fonts::FontDb::global().has_family(f))
+    }
+
+    /// Web: the document asks for Tahoma, which isn't loaded (the browser shows another font). Say
+    /// how to bring it in: the computer's installed fonts (Chrome, Edge) or a font file.
+    fn font_hint_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(font) = self.missing_hinted_font() else { return };
+        let t = theme::Tokens::of(ui);
+        let installed = self.services.load_system_ui_fonts.is_some();
+        egui::Panel::top("font_hint_banner").frame(egui::Frame::NONE.fill(t.ribbon).inner_margin(6)).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let text = if installed {
+                    tl!("This document uses {font}, which isn't loaded, so another font is shown in its place.")
+                } else {
+                    tl!("This document uses {font}. This browser can't use the fonts on your computer, so another font is shown in its place. Add Font… loads a {font} file you have.")
+                };
+                ui.label(i18n::fmt(text, &[("font", font)]));
+                if installed {
+                    if ui.button(tl!("Load System Installed Fonts…")).clicked() {
+                        self.load_system_fonts();
+                    }
+                } else if ui.button(tl!("Add Font…")).clicked() {
+                    self.pick_font();
+                }
+                if ui.button(tl!("Not Now")).clicked() {
+                    self.font_hint_closed.push(self.session.document_id());
+                }
+            });
+        });
+    }
+
+    /// Lay out the window.
+    fn browser_recovery_bar(&mut self, ui: &mut egui::Ui) {
+        if !self.services.browser_recovery.as_ref().is_some_and(|r| (r.has_drafts)()) {
+            return;
+        }
+        let t = theme::Tokens::of(ui);
+        egui::Panel::top("browser_recovery_banner").frame(egui::Frame::NONE.fill(t.ribbon).inner_margin(6)).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tl!("Recovery drafts are available on this device."));
+                if ui.button(tl!("Manage recovery drafts")).clicked() {
+                    let _ = self.run("ui.recoveryDrafts", json!({}));
+                }
+            });
+        });
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.ui_frame(ui);
+        // Last, once every widget has asked for its cursor: the chosen arrow, if any.
+        pointer::paint(ui.ctx(), self.ui.pointer);
+    }
+
+    fn ui_frame(&mut self, ui: &mut egui::Ui) {
+        let t0 = now_ms();
+        let ctx = ui.ctx().clone();
+        i18n::set_current(i18n::Lang::from_pref(&self.ui.language));
+        // Fonts pinned or unpinned in a font list last frame, and the list for this frame's.
+        krub_icons::fonts::sync(&ctx, &mut self.ui.pinned_fonts);
+        // Animation effects off: egui's scroll areas get a wheel notch whole, not eased in.
+        if !self.animations_on() {
+            let opts = ctx.options(|o| o.input_options);
+            ctx.input_mut(|i| i.smooth_scroll_delta = scroll::unsmoothed_scroll(i, &opts));
+        }
+        // Fonts installed by `logic` take effect on the next frame.
+        if self.fonts_frames < 2 {
+            self.fonts_frames += 1;
+            ctx.request_repaint();
+            return;
+        }
+        let t = theme::Tokens::get(&ctx);
+        self.escape_free = self.dialog.is_none() && !self.ui.backstage && self.ui.keytips == keytips::Phase::Off && !egui::Popup::is_any_open(&ctx);
+        // Keytips are read before layout so the frame paints the new state; badges paint after
+        // the ribbon so they sit on top of it.
+        crate::keytips::logic(self, &ctx);
+        // Alt codes in a text box are read before the box is drawn, so it types the character.
+        crate::keys::field_alt_codes(self, &ctx);
+        // Focus (View › Immersive, the status bar) keeps only the title bar and the page; Escape
+        // brings the rest back, as in Word.
+        if self.session.view.focus_mode && self.dialog.is_none() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            let _ = self.run("view.focus", json!({"value": false}));
+        }
+        if self.ui.backstage && self.ui.backstage_page == "printPreview" {
+            // Escape leaves the preview for the document (owner, 2026-11-21), unless a menu
+            // such as the zoom box is open: then it closes that first.
+            if self.dialog.is_none() && !egui::Popup::is_any_open(&ctx) && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                self.ui.print.preview_return_to_print = false;
+                let _ = self.run("ui.printPreview", json!({"value": false}));
+            }
+            print_page::show_full_preview(self, ui);
+        } else if self.ui.backstage {
+            // The title bar stays on screen in File, as in the other KrubOffice apps
+            // (`krub_icons::qat`): the title, AutoSave and the Quick Access Toolbar. The start
+            // screen (nothing open) has its own header instead, as in the other apps.
+            if self.has_document() {
+                chrome::title_bar(self, ui);
+            }
+            backstage::show(self, ui);
+        } else if !self.has_document() {
+            // No document open (#1129): the ribbon greyed out but for Help, and no page. The tab
+            // strip is the one bar (title and tabs in one row, owner 2026-11-18).
+            ribbon::show(self, ui);
+            updates::bar(self, ui);
+            self.browser_recovery_bar(ui);
+            chrome::status_bar(self, ui);
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |_| {});
+        } else {
+            // Focus keeps only the bar (without tabs) and the page.
+            if self.session.view.focus_mode {
+                chrome::title_bar(self, ui);
+            } else {
+                // UI experiment (branch `ui-pages-layout`, 2026-11-23): the bar across the whole
+                // window, then the side panels the full height under it, then the one-line
+                // ribbon, the banners and the status bar over the document only (the ribbon now full width).
+                ribbon::show_tabs(self, ui);
+                // Owner, 2026-11-24: the ribbon line across the whole window too, the panels
+                // starting under it, so the line has room for more buttons.
+                ribbon::show_body(self, ui);
+                panes::show(self, ui);
+                updates::bar(self, ui);
+                self.browser_recovery_bar(ui);
+                self.font_hint_bar(ui);
+                chrome::status_bar(self, ui);
+            }
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
+                canvas::show(self, ui);
+            });
+        }
+        content_controls::popup(self, &ctx);
+        dialogs::show(self, &ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        file_browser::show(self, &ctx);
+        colors::show(self, &ctx);
+        zotero::show_alert(self, &ctx);
+        read_aloud::show(self, &ctx);
+        crate::keytips::show(self, &ctx, ui);
+        keys::global_shortcuts(self, &ctx);
+        self.refocus_after_chrome_click(&ctx);
+        if let Some(url) = self.canvas.open_url.take() {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
+        let title = if self.has_document() {
+            format!("{}{} - KhianKrub", self.title_stem(), if self.session.dirty { " •" } else { "" })
+        } else {
+            "KhianKrub".to_string()
+        };
+        if title != self.sent_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.sent_title = title;
+        }
+        self.sync_full_screen(&ctx);
+        self.frame_ms = now_ms() - t0;
+        // Typing and formatting land here, after `logic` has reported.
+        self.report_dirty();
+    }
+
+    /// Carry View › Full Screen (`view.fullScreen`, F11) to the window, and follow the window
+    /// when the system takes it in or out of full screen (the macOS title bar button, the window
+    /// manager). Leaving full screen gives the window back its earlier size and place: the system
+    /// keeps them, and [`window_geometry`] never saves a full-screen size (#980).
+    fn sync_full_screen(&mut self, ctx: &egui::Context) {
+        let seen = ctx.input(|i| i.viewport().fullscreen);
+        if seen != self.seen_full_screen {
+            self.seen_full_screen = seen;
+            if let Some(on) = seen
+                && on != self.session.view.full_screen
+            {
+                self.session.view.full_screen = on;
+                self.sent_full_screen = on;
+            }
+        }
+        let want = self.session.view.full_screen;
+        if want != self.sent_full_screen {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(want));
+            self.sent_full_screen = want;
+        }
+    }
+
+    /// A click on the window's chrome (ribbon tabs and empty ribbon space, galleries, check
+    /// boxes, the status bar, panes) hands keyboard focus back to the document, as in Word, so the
+    /// caret keeps blinking and typing continues where it was (#1093). egui drops the page's focus
+    /// on any click elsewhere; only a click that left nothing focused counts, so a text field
+    /// (font size, zoom, command search) keeps the focus it took, and clicks on a dialog, menu or
+    /// popup, or while one is open, leave focus alone. Clicks on the page are the canvas's own.
+    fn refocus_after_chrome_click(&mut self, ctx: &egui::Context) {
+        if self.ui.backstage || self.dialog.is_some() || self.colors.is_some() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.file_browser.open.is_some() {
+            return;
+        }
+        let Some(pos) = ctx.input(|i| if i.pointer.any_click() { i.pointer.interact_pos() } else { None }) else { return };
+        // The page handles its own clicks (comment balloons there take the keyboard themselves).
+        if self.canvas.balloon.is_some() || self.canvas.viewport.is_some_and(|v| v.contains(pos)) {
+            return;
+        }
+        let on_chrome = ctx.layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background);
+        if on_chrome && ctx.memory(|m| m.focused().is_none()) && !egui::Popup::is_any_open(ctx) {
+            self.canvas.want_focus = true;
+            // The page has already been drawn, so it only sees `want_focus` next frame, and its own
+            // `focused` flag (which gates the keys) isn't recomputed until then either. Claim both
+            // now, or the click swallows the first keystroke.
+            self.canvas.focused = true;
+            // Only a canvas drawn in this pass has an AccessKit node: focusing the stale id of one
+            // that wasn't (the click that closed the Backstage covered it) panics AccessKit, which
+            // is told a node with no entry has focus. `want_focus` focuses it next pass.
+            if let Some(id) = self.canvas.widget_id.filter(|_| self.canvas.widget_pass == ctx.cumulative_pass_nr()) {
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
+            // The canvas reads keys before it takes focus back (#1107), so it counts as focused
+            // now: a keystroke in the very next frame reaches the page instead of being dropped.
+            self.canvas.focused = true;
+            ctx.request_repaint();
+        }
+    }
+
+    /// Files that arrived asynchronously (web picker, drops): documents open, pictures insert,
+    /// recipient lists (CSV/TSV, spreadsheets, or a text file asked for as one) load as recipients.
+    fn drain_inbox(&mut self) {
+        let Some(inbox) = self.services.inbox.clone() else { return };
+        let files = std::mem::take(&mut *inbox.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut placed_picture = false;
+        for (name, bytes) in files {
+            let lower = name.to_ascii_lowercase();
+            let img = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".wmf", ".emf"].iter().any(|e| lower.ends_with(e));
+            // Any recipient file ends the pending picker request, so a later .txt drop opens normally.
+            let asked = std::mem::take(&mut self.recipient_list_pending);
+            let list = lower.ends_with(".csv") || lower.ends_with(".tsv") || (lower.ends_with(".txt") && asked);
+            let sheet = wordcraft_engine::cmd::mailings::is_spreadsheet_name(&lower);
+            self.recipient_list_pending = asked && !list && !sheet;
+            let r = if sheet {
+                self.load_recipients(json!({"path": name, "data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}))
+            } else if wordcraft_fonts::is_font_file_name(&lower) {
+                self.run("font.add", json!({"name": name, "data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}))
+            } else if list {
+                self.load_recipients(json!({"csv": wordcraft_engine::io::decode_text(&bytes)}))
+            } else if img {
+                self.caret_after_placed_picture(placed_picture);
+                let r = self.insert_or_change_picture(json!({"data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}));
+                placed_picture = Self::placed_in_text(&r);
+                r
+            } else {
+                self.run("file.open", json!({"path": name, "data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}))
+            };
+            if let Err(e) = &r {
+                log::warn!("couldn't open {name}: {e}");
+            }
+            if r.is_ok() {
+                self.ui.backstage = false;
+            }
+        }
+    }
+
+    /// Pictures pasted in the browser: inserted once when the page is the edit target, dropped
+    /// otherwise so the focused field's own paste applies (a text field ignores a picture).
+    fn drain_pasted(&mut self) {
+        let Some(pasted) = self.services.pasted.clone() else { return };
+        let pictures = std::mem::take(&mut *pasted.lock().unwrap_or_else(|e| e.into_inner()));
+        let target = paste_target(self.canvas.focused, self.ui.backstage, self.dialog.is_some() || self.file_dialog_open());
+        for (_, bytes) in pictures {
+            if !target {
+                log::debug!("pasted picture ignored: the document is not the edit target");
+                continue;
+            }
+            let _ = self.insert_or_change_picture(json!({"data": wordcraft_engine::cmd::insert::base64_encode(&bytes)}));
+        }
+    }
+
+    fn drain_control(&mut self, ctx: &egui::Context) {
+        let Some(rx) = self.control_rx.take() else { return };
+        while let Ok(req) = rx.try_recv() {
+            let reply = req.reply.clone();
+            // A document a script opened doesn't bring up the missing-fonts box.
+            let before = self.session.document_id();
+            let outcome = control::handle(self, ctx, &req);
+            let after = self.session.document_id();
+            if after != before {
+                font_download::skip(self, after);
+            }
+            match outcome {
+                control::Outcome::Done(v) => {
+                    let _ = reply.send(v);
+                }
+                control::Outcome::Screenshot { path } => {
+                    self.shot_token += 1;
+                    let token = self.shot_token;
+                    self.queued_shots.push((token, now_ms() + 120.0, 0));
+                    self.pending_shots.push((token, path, reply, now_ms() + 8000.0));
+                }
+            }
+        }
+        self.control_rx = Some(rx);
+    }
+
+    fn issue_screenshots(&mut self, ctx: &egui::Context) {
+        let now = now_ms();
+        self.queued_shots.retain_mut(|(token, at, frames)| {
+            *frames += 1;
+            if now >= *at && *frames >= 3 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(*token)));
+                false
+            } else {
+                true
+            }
+        });
+        if !self.queued_shots.is_empty() || !self.pending_shots.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
+    }
+
+    fn collect_screenshots(&mut self, ctx: &egui::Context) {
+        if self.pending_shots.is_empty() {
+            return;
+        }
+        let events: Vec<_> = ctx.input(|i| {
+            i.raw
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Screenshot { user_data, image, .. } => {
+                        let token = user_data.data.as_ref().and_then(|d| d.downcast_ref::<u64>()).copied()?;
+                        Some((token, image.clone()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        });
+        for (token, image) in events {
+            if let Some(i) = self.pending_shots.iter().position(|(t, ..)| *t == token) {
+                let (_, path, reply, _) = self.pending_shots.remove(i);
+                let _ = reply.send(control::save_screenshot(&image, path.as_deref()));
+            }
+        }
+        let now = now_ms();
+        self.pending_shots.retain(|(_, _, reply, deadline)| {
+            if now < *deadline {
+                return true;
+            }
+            let _ = reply.send(json!({"ok": false, "error": "no frame was presented (window hidden?); use ui.render"}));
+            false
+        });
+    }
+}
+
+/// Why AutoSave can't cover the document ([`WordApp::autosave_block`]); the switch is greyed out
+/// and its tooltip gives [`AutoSaveBlock::reason`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AutoSaveBlock {
+    /// The web app: saving is a download, there is no file to keep writing to.
+    Browser,
+    /// A new document that has never been saved.
+    Unsaved,
+    /// A file in a format that can't keep everything (Markdown, plain text, HTML…), by file name.
+    Format { name: String },
+    /// A file that was opened but not yet saved in this session.
+    NotSavedHere,
+}
+
+impl AutoSaveBlock {
+    /// What the user (or a script) is told, in the interface language.
+    pub fn reason(&self) -> String {
+        match self {
+            AutoSaveBlock::Browser => {
+                tl!("AutoSave isn't available in the browser: it can't write to your files. Save downloads a copy.").to_string()
+            }
+            AutoSaveBlock::Unsaved => tl!("Save the document to turn on AutoSave").to_string(),
+            AutoSaveBlock::Format { name } => i18n::fmt(
+                tl!("AutoSave only keeps .docx, .odt and .rtf files; {name} can't keep all formatting. Save as .docx to turn on AutoSave."),
+                &[("name", name)],
+            ),
+            AutoSaveBlock::NotSavedHere => {
+                tl!("Save the document to turn on AutoSave (a file you have only opened isn't rewritten until you save it)").to_string()
+            }
+        }
+    }
+
+    /// Whether Save As can lift the block (everywhere but the browser).
+    pub fn save_as_helps(&self) -> bool {
+        !matches!(self, AutoSaveBlock::Browser)
+    }
+}
+
+/// Whether saving to `name` keeps the whole document (the formats `file.save` treats as the
+/// document's own file, including macro-enabled documents and templates); anything else is a
+/// copy that leaves it unsaved. AutoSave writes only these formats.
+pub fn keeps_everything(name: &str) -> bool {
+    let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "docx" | "docm" | "dotx" | "dotm" | "odt" | "rtf" | "json" | "xml")
+}
+
+/// The dialog a user-run command opens when it lacks the input it needs (scripts and agents get
+/// the command's own error or default instead): Select Recipients and Edit Recipient List without
+/// data, Insert Merge Field without a field, Find Recipient without text, the If and Skip
+/// Record If rules (or Rules with no rule at all) without a field, Table Properties without
+/// settings, Symbol and Field without a character or code, and Enclose Characters without a shape.
+fn input_dialog(id: &str, params: &Value) -> Option<&'static str> {
+    let has = |k: &str| params.get(k).is_some_and(|v| !v.is_null());
+    let rule = params.get("rule").and_then(Value::as_str).map(str::to_ascii_uppercase);
+    match id {
+        "file.rename" if !has("name") => Some("renameDocument"),
+        "mailings.rules" if !has("field") => match rule.as_deref() {
+            None | Some("IF") => Some("ruleIf"),
+            Some("SKIPIF") => Some("ruleSkipIf"),
+            _ => None,
+        },
+        "mailings.recipients" if !["csv", "path", "data", "rows"].into_iter().any(has) => Some("recipientList"),
+        "mailings.editRecipients" if !has("rows") => Some("recipientList"),
+        "mailings.insertField" if !has("field") => Some("insertMergeField"),
+        "mailings.findRecipient" if !has("text") => Some("findRecipient"),
+        // Symbol without a character and Field without a code show their dialogs (#321).
+        "insert.symbol" if !has("char") => Some("symbol"),
+        "insert.field" if !has("instr") => Some("field"),
+        // Edit Field Code shows the selected field's code (#339).
+        "fields.setCode" if !has("code") => Some("editFieldCode"),
+        // SmartArt without a layout or items shows the layout picker.
+        "insert.smartArt" if !has("layout") && !has("items") => Some("insertSmartArt"),
+        // Chart without a type shows the gallery; Change Chart Type and Edit Data their dialogs.
+        "insert.chart" if !has("type") && !has("data") => Some("insertChart"),
+        "chart.type" if !has("type") => Some("changeChartType"),
+        "chart.editData" if !["data", "categories", "series"].into_iter().any(has) => Some("chartData"),
+        // Table Properties without settings shows the dialog (with settings it applies them).
+        "table.properties" if params.as_object().is_none_or(|m| m.is_empty()) => Some("tableProperties"),
+        // Formula without one asks for it, suggested from the numbers next to the cell (#1201).
+        "table.formula" if !has("formula") => Some("tableFormula"),
+        // Sort without settings asks for the column, order and header row (#1200).
+        "table.sort" if params.as_object().is_none_or(|m| m.is_empty()) => Some("tableSort"),
+        // Tabs, Borders and Shading, and Page Borders without settings show their dialogs (#320).
+        "para.tabs" if params.as_object().is_none_or(|m| m.is_empty()) => Some("tabs"),
+        "para.borders" if params.as_object().is_none_or(|m| m.is_empty()) => Some("borders"),
+        "design.pageBorders" if params.as_object().is_none_or(|m| m.is_empty()) => Some("pageBorders"),
+        // `null` is an answer here: it removes the password.
+        "file.encrypt" if params.get("password").is_none() => Some("encryptPassword"),
+        // Define New Multilevel List and Track Changes Options without settings show their dialogs.
+        "list.define" if params.get("levels").is_none() => Some("defineList"),
+        "review.trackingOptions" if params.as_object().is_none_or(|m| m.is_empty()) => Some("trackChangesOptions"),
+        // Compare / Combine without a revised document, AutoCorrect Options without settings and
+        // Restrict Editing without settings show their dialogs or pane (#412).
+        "review.compare" if !has("path") && !has("text") => Some("compare"),
+        "review.combine" if !has("path") && !has("text") => Some("combine"),
+        "tools.autocorrect" if params.as_object().is_none_or(|m| m.is_empty()) => Some("autoCorrect"),
+        "review.restrict" | "file.protect" if params.as_object().is_none_or(|m| m.is_empty()) => Some("restrictEditing"),
+        "insert.bookmark" | "insert.deleteBookmark" if !has("name") => Some("bookmark"),
+        // Word Count from the keyboard or command search shows its dialog, as the ribbon does.
+        "review.wordCount" if params.as_object().is_none_or(|m| m.is_empty()) => Some("wordCount"),
+        // Content control Properties without settings shows the dialog.
+        "developer.properties" if params.as_object().is_none_or(|m| m.is_empty()) => Some("controlProperties"),
+        // Enclose Characters without a shape (null is one: it takes the enclosure away).
+        "format.enclose" if params.get("shape").is_none() => Some("enclose"),
+        // Footnote and Endnote without settings shows its dialog (#385).
+        "references.noteOptions" if params.as_object().is_none_or(|m| m.is_empty()) => Some("noteOptions"),
+        // References dialogs (#402): Insert Caption, Insert Index, Mark Entry, Manage Sources and
+        // Insert Citation without a source.
+        "references.caption" | "references.index" if params.as_object().is_none_or(|m| m.is_empty()) => {
+            Some(if id == "references.caption" { "caption" } else { "index" })
+        }
+        "references.markEntry" if !has("entry") => Some("markEntry"),
+        // Cross-reference without a target shows its dialog (#916); scripts get the target list.
+        "insert.crossReference" if !has("target") => Some("crossReference"),
+        "references.sources" if params.as_object().is_none_or(|m| m.is_empty()) => Some("sourceManager"),
+        "references.citation" if !has("tag") && !has("source") => Some("createSource"),
+        // Templates and Add-ins, and the Organizer without a file to list (#377).
+        "tools.templates" => Some("templates"),
+        "styles.organizer" if !has("path") => Some("organizer"),
+        // Language, Envelopes and Labels without settings show their dialogs (#407).
+        "review.language" if params.as_object().is_none_or(|m| m.is_empty()) => Some("language"),
+        "mailings.envelopes" if params.as_object().is_none_or(|m| m.is_empty()) => Some("envelopes"),
+        "mailings.labels" if params.as_object().is_none_or(|m| m.is_empty()) => Some("labels"),
+        _ => None,
+    }
+}
+
+/// Commands that work while no document is open (#1129): opening or creating one, closing the
+/// window, Help, adding fonts (a font file dropped on the empty window), and the settings (File ›
+/// Options, the view and interface preferences it sets, Customize Ribbon and Keyboard).
+/// Everything else needs a document, `ui.*` included: only the interface commands listed here
+/// (tabs, Backstage, dialogs, appearance, opening files) work without one.
+pub(crate) fn works_without_document(id: &str) -> bool {
+    matches!(
+        id,
+        "file.new"
+            | "file.open"
+            | "file.close"
+            | "file.options"
+            | "file.setAuthor"
+            | "font.add"
+            | "font.list"
+            | "font.remove"
+            | "readAloud.speed"
+            | "readAloud.skipCitations"
+            | "tools.customizeKeyboard"
+            | "tools.customizeRibbon"
+            | "view.darkMode"
+            | "view.marks"
+            | "view.ruler"
+            | "view.numeral"
+            | "ui.tab"
+            | "ui.backstage"
+            | "ui.dialog"
+            | "ui.closeDialog"
+            | "ui.collapseRibbon"
+            | "ui.keytips"
+            | "ui.dark"
+            | "ui.theme"
+            | "ui.reportProblem"
+            | "ui.bandColor"
+            | "ui.bandMotif"
+            | "ui.interfaceSize"
+            | "ui.animations"
+            | "ui.pointer"
+            | "ui.language"
+            | "ui.localRecovery"
+            | "ui.recoveryDrafts"
+            | "ui.saveChanges"
+            | "ui.openFileDialog"
+            | "ui.fileBrowser"
+            | "ui.makeDefaultApp"
+            | "ui.caretAnimation"
+            | "ui.startScreen"
+            | "ui.recentRemove"
+            | "ui.recentClear"
+            | "ui.rememberRecent"
+            | "ui.checkForUpdates"
+            | "ui.update"
+            | "ui.checkUpdates"
+    ) || id.starts_with("help.")
+}
+
+/// User commands that replace or close the document (`file.open` without a path only shows the
+/// file picker; the open that follows is checked). Envelopes, Labels and Finish & Merge make a
+/// new document in its place; a merge written to a file (`path`) and an envelope added to this
+/// document (`add`) leave it alone.
+fn discards_document(id: &str, params: &Value) -> bool {
+    match id {
+        "file.new" | "file.close" | "mailings.labels" => true,
+        "mailings.envelopes" => params.get("add").and_then(Value::as_bool) != Some(true),
+        "file.open" => params.get("path").is_some(),
+        "file.recover" => params.get("restore").is_some(),
+        "mailings.finish" => params.get("path").and_then(Value::as_str).is_none(),
+        _ => false,
+    }
+}
+
+/// Wall-clock milliseconds since the Unix epoch: the system clock, or the browser's on the web.
+pub fn now_ms() -> f64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
+    }
+    // `SystemTime::now()` panics on wasm32-unknown-unknown, so ask the browser's clock.
+    #[cfg(target_arch = "wasm32")]
+    {
+        let ms = js_sys::Date::now();
+        if ms.is_finite() && ms > 0.0 { ms } else { 0.0 }
+    }
+}
+
+/// macOS reads a Control-click as the right-click (winit reports the primary button with Control
+/// held), so menus open on it as on a two-finger click. The release follows its press even if
+/// Control was let go in between.
+fn control_click_as_secondary(events: &mut [egui::Event], held: &mut bool) {
+    for e in events {
+        if let egui::Event::PointerButton { button: button @ egui::PointerButton::Primary, pressed, modifiers, .. } = e {
+            if *pressed {
+                *held = modifiers.ctrl && !modifiers.mac_cmd;
+            }
+            if *held {
+                *button = egui::PointerButton::Secondary;
+            }
+            if !*pressed {
+                *held = false;
+            }
+        }
+    }
+}
+
+/// Whether an installed Sarabun has Thai digits here. Thai Digits only changes digits where the
+/// font has them, so its tests need such a face; a machine without one (a Linux container with no
+/// Sarabun installed) skips them instead of failing.
+#[cfg(test)]
+pub(crate) fn thai_digit_font_available(test: &str) -> bool {
+    let ok = wordcraft_fonts::FontDb::global().face("Sarabun", "Regular").covers('\u{0E50}');
+    if !ok {
+        eprintln!("skipped {test}: no Sarabun with Thai digits (install Sarabun to run it)");
+    }
+    ok
+}
+
+/// Renders the harness, or `None` where wgpu finds no adapter (a container without a GPU or a
+/// software rasteriser such as lavapipe), so pixel tests skip there; any other failure panics.
+#[cfg(test)]
+pub(crate) fn render_or_skip<S>(h: &mut egui_kittest::Harness<'_, S>, test: &str) -> Option<image::RgbaImage> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.render())) {
+        Ok(img) => Some(img.unwrap()),
+        Err(e) => {
+            let msg = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+            if !msg.contains("No adapter found") {
+                std::panic::resume_unwind(e);
+            }
+            eprintln!("skipped {test}: no wgpu adapter on this machine");
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod hover_stability;
+#[cfg(test)]
+mod tests_perf;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+
+    /// Pinned fonts are saved with the interface settings (`ui.json`, the web's `localStorage`)
+    /// and come back cleaned at the next start; every font list of the next frame shows them.
+    #[test]
+    fn pinned_fonts_persist_between_runs() {
+        let mut a = WordApp::new(Session::new(wordcraft_doc::Document::new()), Services::default());
+        a.ui.pinned_fonts = vec!["Sarabun".into(), "Tahoma".into()];
+        let saved = serde_json::to_vec(&a.prefs()).unwrap();
+        let mut b = WordApp::new(Session::new(wordcraft_doc::Document::new()), Services::default());
+        b.apply_prefs(UiState::from_json(&saved).unwrap());
+        assert_eq!(b.ui.pinned_fonts, a.ui.pinned_fonts);
+        let ctx = egui::Context::default();
+        krub_icons::fonts::sync(&ctx, &mut b.ui.pinned_fonts);
+        assert_eq!(krub_icons::fonts::pinned(&ctx), a.ui.pinned_fonts);
+        // A damaged list: repeats and blanks dropped, a wrong type reads as none.
+        let mut c = WordApp::new(Session::new(wordcraft_doc::Document::new()), Services::default());
+        c.apply_prefs(UiState::from_json(br#"{"pinnedFonts": ["Arial", " arial ", "", "Tahoma"]}"#).unwrap());
+        assert_eq!(c.ui.pinned_fonts, vec!["Arial".to_string(), "Tahoma".to_string()]);
+        assert!(UiState::from_json(br#"{"pinnedFonts": 7}"#).unwrap().pinned_fonts.is_empty());
+    }
+
+    fn mod_key(key: egui::Key) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }
+    }
+
+    /// Issue #14: Mod+- (optional hyphen) also zoomed the whole window out, so it read as "zoom out".
+    #[test]
+    fn word_shortcuts_do_not_zoom_the_window() {
+        let ctx = egui::Context::default();
+        let mut app = WordApp::new(Session::new(wordcraft_doc::Document::new()), Services::default());
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput { events, ..Default::default() };
+            // No painter here: dropping the font atlas delta unapplied trips an epaint debug assertion.
+            ctx.run_ui(input, |ui| app.logic(ui.ctx())).drop_without_applying_deltas();
+        };
+        frame(Vec::new());
+        frame(vec![mod_key(egui::Key::Minus)]);
+        frame(vec![mod_key(egui::Key::Minus)]);
+        frame(Vec::new());
+        assert_eq!(ctx.zoom_factor(), 1.0);
+    }
+
+    /// #3634 (WordCraft #4301): every source of the title (path, file name, document title)
+    /// drops NUL, which X11 cannot put in a window title.
+    #[test]
+    fn title_stem_omits_nul_from_each_title_source() {
+        let mut app = app();
+        let fallback = app.title_stem();
+        for title in ["Résumé\u{0} notes", "\u{0}"] {
+            let expected = if title == "\u{0}" { fallback.as_str() } else { "Résumé notes" };
+            app.session.doc.core.title = title.into();
+            assert_eq!(app.title_stem(), expected);
+            app.session.file_name = Some(title.into());
+            assert_eq!(app.title_stem(), expected);
+            app.session.path = Some(std::path::PathBuf::from(format!("{title}.docx")));
+            assert_eq!(app.title_stem(), expected);
+            app.session.path = None;
+            app.session.file_name = None;
+        }
+    }
+
+    /// Issue #117: a viewport command schedules a repaint, so resending the title every frame kept
+    /// the app redrawing at the monitor's refresh rate while idle.
+    #[test]
+    fn window_title_is_sent_only_when_it_changes() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let titles = |app: &mut WordApp| {
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            });
+            let n = out.viewport_output.values().flat_map(|v| v.commands.iter()).filter(|c| matches!(c, egui::ViewportCommand::Title(_))).count();
+            out.drop_without_applying_deltas();
+            n
+        };
+        // The first frames only install fonts; the title goes out once, on the first full frame.
+        let first: usize = (0..4).map(|_| titles(&mut app)).sum();
+        assert_eq!(first, 1);
+        assert_eq!(titles(&mut app), 0);
+        assert_eq!(titles(&mut app), 0);
+        app.session.dirty = true;
+        assert_eq!(titles(&mut app), 1);
+    }
+
+    /// The caption is Inter semibold, which has no Hebrew (or Arabic, Thai, …), so egui would
+    /// paint each of those letters as `?`. Opening such a file borrows one document fallback
+    /// face. A CJK name uses the CJK UI font instead of that list.
+    #[test]
+    fn non_latin_file_name_is_drawn_in_the_caption() {
+        let ctx = egui::Context::default();
+        let frame = |app: &mut WordApp| {
+            ctx.run_ui(egui::RawInput::default(), |ui| app.logic(ui.ctx())).drop_without_applying_deltas();
+        };
+        let mut latin = app();
+        latin.session.path = Some("report.docx".into());
+        frame(&mut latin);
+        assert!(!latin.want_system_cjk);
+        assert!(latin.canvas.ime_faces.is_empty(), "a Latin name needs no extra face");
+
+        let mut hebrew = app();
+        hebrew.session.path = Some("מסמך.docx".into());
+        frame(&mut hebrew);
+        let letter = 'מ';
+        if wordcraft_fonts::FontDb::global().fallback_for(letter, u32::MAX).is_some_and(|f| f.data().len() <= 16 << 20) {
+            assert!(hebrew.canvas.ime_faces.iter().any(|f| f.covers(letter)), "the caption borrows a face that covers the file name");
+        }
+        let n = hebrew.canvas.ime_faces.len();
+        frame(&mut hebrew);
+        assert_eq!(hebrew.canvas.ime_faces.len(), n, "the face is added once");
+
+        let mut cjk = app();
+        cjk.session.path = Some("文档.docx".into());
+        frame(&mut cjk);
+        assert!(cjk.want_system_cjk, "a CJK file name loads the CJK UI font");
+        assert!(cjk.canvas.ime_faces.is_empty(), "CJK collections are not copied into the fallback list");
+    }
+
+    /// Comment balloons draw comment text and author names with the interface faces, which have
+    /// no Arabic, so an Arabic comment was all boxes. A document with one borrows a document
+    /// fallback face that covers it, once per document revision.
+    #[test]
+    fn arabic_comment_text_is_drawn_in_the_balloons() {
+        let ctx = egui::Context::default();
+        let frame = |app: &mut WordApp| {
+            ctx.run_ui(egui::RawInput::default(), |ui| app.logic(ui.ctx())).drop_without_applying_deltas();
+        };
+        let mut latin = app();
+        latin.run("text.insert", json!({"text": "Scope of works"})).unwrap();
+        latin.run("select.text", json!({"text": "Scope"})).unwrap();
+        latin.run("review.newComment", json!({"text": "Please check"})).unwrap();
+        frame(&mut latin);
+        assert!(latin.canvas.ime_faces.is_empty(), "a Latin comment needs no extra face");
+
+        let mut arabic = app();
+        arabic.run("text.insert", json!({"text": "Scope of works"})).unwrap();
+        arabic.run("select.text", json!({"text": "Scope"})).unwrap();
+        arabic.run("review.newComment", json!({"text": "لتحديد نطاق الأعمال"})).unwrap();
+        frame(&mut arabic);
+        let letter = 'ن';
+        if wordcraft_fonts::FontDb::global().fallback_for(letter, u32::MAX).is_some_and(|f| f.data().len() <= 16 << 20) {
+            assert!(arabic.canvas.ime_faces.iter().any(|f| f.covers(letter)), "the balloons borrow a face that covers the comment");
+        }
+        let n = arabic.canvas.ime_faces.len();
+        frame(&mut arabic);
+        assert_eq!(arabic.canvas.ime_faces.len(), n, "the face is added once");
+    }
+
+    fn app() -> WordApp {
+        WordApp::new(Session::new(wordcraft_doc::Document::new()), Services::default())
+    }
+
+    #[test]
+    fn browser_recovery_preference_persists_without_editing_the_document() {
+        let mut a = app();
+        assert!(a.ui.local_recovery);
+        let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+        let callback = opened.clone();
+        a.services.browser_recovery = Some(BrowserRecoveryServices {
+            status: Box::new(|| "Recovery ready on this device"),
+            has_drafts: Box::new(|| false),
+            fragile: Box::new(|| false),
+            open_draft: Box::new(|| None),
+            manage: Box::new(move || callback.set(true)),
+            drafts: Box::new(|_| Some(Vec::new())),
+            act: Box::new(|_, _| {}),
+        });
+        a.run("ui.localRecovery", json!({"value": false})).unwrap();
+        let prefs = serde_json::to_vec(&a.prefs()).unwrap();
+        let mut b = app();
+        b.apply_prefs(UiState::from_json(&prefs).unwrap());
+        assert!(!b.ui.local_recovery);
+        assert!(!a.session.dirty);
+        assert!(a.run("ui.localRecovery", json!({"value": "false"})).is_err());
+        a.run("ui.recoveryDrafts", json!({})).unwrap();
+        assert!(opened.get());
+    }
+
+    /// Web: a document in Tahoma, which isn't loaded, says how to bring it in, until it is loaded
+    /// or the hint is closed. Other documents, and the desktop (all installed fonts), say nothing.
+    #[test]
+    fn a_tahoma_document_on_the_web_says_how_to_load_the_font() {
+        use egui_kittest::kittest::Queryable;
+        // A face no computer has, standing in for Tahoma where the test machine has it.
+        const ABSENT: &str = "KhianKrub Absent Test Face";
+        let web = |font: &str, hinted: &'static [&'static str]| {
+            let mut a = app();
+            a.ui.language = "en".into();
+            a.hinted_fonts = hinted;
+            a.services.load_system_fonts = Some(Box::new(|| {}));
+            a.services.load_system_ui_fonts = Some(Box::new(|| {}));
+            a.run("text.insert", json!({"text": "Hello"})).unwrap();
+            a.run("select.all", json!({})).unwrap();
+            a.run("format.font", json!({"name": font})).unwrap();
+            a
+        };
+        let harness = |a: WordApp| {
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+                |ui, app: &mut WordApp| {
+                    let ctx = ui.ctx().clone();
+                    app.logic(&ctx);
+                    app.ui(ui);
+                },
+                a,
+            );
+            h.run_steps(4);
+            h
+        };
+        let mut a = web(ABSENT, &[ABSENT]);
+        assert_eq!(a.missing_hinted_font(), Some(ABSENT));
+        let mut h = harness(a);
+        assert!(h.query_by_label_contains("isn't loaded, so another font is shown").is_some());
+        h.get_by_label("Not Now").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Load System Installed Fonts…").is_none(), "closed for this document");
+
+        // A browser that can't read installed fonts offers a font file instead.
+        let mut a = web(ABSENT, &[ABSENT]);
+        a.services.load_system_ui_fonts = None;
+        let h = harness(a);
+        assert!(h.query_by_label("Add Font…").is_some() && h.query_by_label("Load System Installed Fonts…").is_none());
+
+        // Tahoma itself: hinted only where it isn't loaded.
+        let installed = wordcraft_fonts::FontDb::global().has_family("Tahoma");
+        assert_eq!(web("Tahoma", HINTED_FONTS).missing_hinted_font(), (!installed).then_some("Tahoma"));
+        assert_eq!(web("Arial", HINTED_FONTS).missing_hinted_font(), None, "a document without Tahoma");
+        let mut desktop = web(ABSENT, &[ABSENT]);
+        desktop.services.load_system_fonts = None;
+        assert_eq!(desktop.missing_hinted_font(), None, "the desktop has the computer's fonts");
+    }
+
+    #[test]
+    fn browser_recovery_status_leaves_room_for_tablet_view_controls() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.ui.language = "en".into();
+        a.services.browser_recovery = Some(BrowserRecoveryServices {
+            status: Box::new(|| "Draft saved on this device"),
+            has_drafts: Box::new(|| false),
+            fragile: Box::new(|| false),
+            open_draft: Box::new(|| None),
+            manage: Box::new(|| {}),
+            drafts: Box::new(|_| Some(Vec::new())),
+            act: Box::new(|_, _| {}),
+        });
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(768.0, 1024.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(6);
+        let status = h.get_by_label("Draft saved on this device").rect();
+        let focus = h.get_all_by_label("Focus").map(|n| n.rect()).find(|r| r.min.y > 980.0).expect("status-bar view controls");
+        assert!(status.max.x <= focus.min.x, "recovery status must not overlap the view controls");
+        assert!(focus.max.x <= 768.0);
+    }
+
+    /// A new web document kept only as its browser draft says so in the title bar, instead of
+    /// "Edited", and says whether its latest edit is in the draft yet.
+    #[test]
+    fn title_bar_names_a_browser_draft() {
+        use egui_kittest::kittest::Queryable;
+        let saved = std::rc::Rc::new(std::cell::Cell::new(Some(false)));
+        let shown = saved.clone();
+        let mut a = app();
+        a.ui.language = "en".into();
+        a.session.file_name = Some("Trip plan".into());
+        a.session.touch();
+        a.services.browser_recovery = Some(BrowserRecoveryServices {
+            status: Box::new(|| "Draft saved on this device"),
+            has_drafts: Box::new(|| false),
+            fragile: Box::new(|| false),
+            open_draft: Box::new(move || shown.get()),
+            manage: Box::new(|| {}),
+            drafts: Box::new(|_| Some(Vec::new())),
+            act: Box::new(|_, _| {}),
+        });
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        assert!(h.query_by_label("Trip plan (draft) — Saving…").is_some());
+        saved.set(Some(true));
+        h.run_steps(2);
+        assert!(h.query_by_label("Trip plan (draft) — Saved on this device").is_some());
+        saved.set(None);
+        h.run_steps(2);
+        assert!(h.query_by_label("Trip plan — Edited").is_some(), "a document saved elsewhere is not a draft");
+    }
+
+    /// References › Manage Table of Contents opens the Table of Contents pane (owner,
+    /// 2026-11-22); it lists what the document has, and Insert at Cursor puts the chosen list in.
+    #[test]
+    fn the_table_of_contents_pane_inserts_a_list_of_tables() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.ui.tab = "References".into();
+        let mut h = harness(a);
+        h.run_steps(6);
+        h.get_by_label("Manage Table of Contents").click();
+        h.run_steps(4);
+        assert!(h.state().lists_pane.open);
+        assert!(h.query_by_label("List of Tables: Not inserted").is_some());
+        h.get_by_label("List of Tables: Not inserted").click();
+        h.run_steps(3);
+        h.get_by_label("Insert at Cursor").click();
+        h.run_steps(4);
+        let has =
+            h.state().session.doc.body.iter().filter_map(|b| b.as_para()).any(|p| {
+                p.objects.iter().any(|o| matches!(o, wordcraft_doc::para::InlineObject::Field { instr, .. } if instr.starts_with("TOC \\c")))
+            });
+        assert!(has, "a list of tables went in");
+        assert!(h.query_by_label("List of Tables: Page 1").is_some());
+        // Its × closes the pane.
+        h.state_mut().lists_pane.open = false;
+        h.run_steps(2);
+        assert!(h.query_by_label("List of Tables: Page 1").is_none());
+    }
+
+    #[test]
+    fn title_and_account_buttons_work() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app(),
+        );
+        h.run_steps(6);
+        h.get_by_label("Document1 — Not saved").click();
+        h.run_steps(2);
+        // The name opens its card (owner, 2026-11-18), which settles in place a frame later; Rename
+        // is in it.
+        h.run_steps(2);
+        h.get_by_label("Rename…").click();
+        h.run_steps(2);
+        assert_eq!(h.state().dialog.as_ref().map(|d| d.name()), Some("renameDocument"));
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Rename").click();
+        h.run_steps(2);
+        assert!(h.state().dialog.is_none());
+        assert!(h.state().session.file_name.is_none());
+        assert!(!h.state().session.dirty);
+        h.get_by_label("Document1 — Not saved").click();
+        h.run_steps(2);
+        // The name opens its card (owner, 2026-11-18), which settles in place a frame later; Rename
+        // is in it.
+        h.run_steps(2);
+        h.get_by_label("Rename…").click();
+        h.run_steps(2);
+        h.event(egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers { command: true, ..Default::default() },
+        });
+        h.event(egui::Event::Text("Project notes".into()));
+        h.run_steps(2);
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Rename").click();
+        h.run_steps(2);
+        assert!(h.state().dialog.is_none());
+        assert_eq!(h.state().title_stem(), "Project notes");
+        assert_eq!(h.state().default_save_name(), "Project notes.docx");
+        assert!(h.state().session.doc.core.title.is_empty());
+        assert!(!h.state().session.dirty);
+        // A long name remains clickable, and Escape leaves it unchanged.
+        let long_name = "Notes ".repeat(25);
+        h.state_mut().run("file.rename", json!({"name": long_name})).unwrap();
+        h.run_steps(2);
+        h.get_by_label(&format!("{} — Not saved", long_name.trim())).click();
+        h.run_steps(4);
+        h.get_by_label("Rename…").click();
+        h.run_steps(2);
+        assert!(h.state().dialog.is_some());
+        h.event(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        h.run_steps(2);
+        assert!(h.state().dialog.is_none());
+        assert_eq!(h.state().title_stem(), long_name.trim());
+        // The user icon's menu (owner, 2026-11-18): its first item, the name, opens Options.
+        h.get_by_label("Account").click();
+        h.run_steps(2);
+        let name = h.state().session.author.clone();
+        h.get_by_label(if name.is_empty() { "Your name" } else { name.as_str() }).click();
+        h.run_steps(2);
+        assert!(h.state().ui.backstage);
+        assert_eq!(h.state().ui.backstage_page, "options");
+        assert_eq!(h.state().ui.options_pane, "general");
+        assert!(h.query_by_label("User name:").is_some());
+    }
+
+    /// An app whose update check answers with `answer` (a fake GitHub reply; nothing goes online),
+    /// counting how often it was asked.
+    fn app_with_release(answer: Value) -> (WordApp, std::rc::Rc<std::cell::Cell<u32>>) {
+        let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+        let n = asked.clone();
+        let services = Services {
+            latest_release: Some(Box::new(move || {
+                n.set(n.get() + 1);
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = tx.send(Ok(answer.clone()));
+                rx
+            })),
+            ..Services::default()
+        };
+        let mut a = WordApp::new(Session::new(wordcraft_doc::Document::new()), services);
+        // A user who said yes to checking at start-up.
+        (a.ui.update_asked, a.ui.check_updates) = (true, true);
+        (a, asked)
+    }
+
+    /// The start-up check is opt-in: the first start asks once, and nothing is asked of GitHub
+    /// until the user says yes. Yes checks at once and at later starts; No never checks by itself,
+    /// and the question doesn't come back. Builds that can't check (the web, tests) don't ask.
+    #[test]
+    fn the_update_check_is_asked_once_and_off_until_allowed() {
+        use egui_kittest::kittest::Queryable;
+        for (answer, checks) in [("Check Automatically", 1), ("Don't Check", 0)] {
+            let (mut a, asked) = app_with_release(release_json(updates::current()));
+            (a.ui.update_asked, a.ui.check_updates) = (false, false);
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+                |ui, app: &mut WordApp| {
+                    let ctx = ui.ctx().clone();
+                    app.logic(&ctx);
+                    app.ui(ui);
+                },
+                a,
+            );
+            h.run_steps(4);
+            assert!(matches!(h.state().dialog, Some(dialogs::Dialog::UpdatePermission)), "asked at the first start");
+            assert_eq!(asked.get(), 0, "nothing sent before the answer");
+            h.get_by_label(answer).click();
+            h.run_steps(3);
+            assert_eq!((h.state().ui.check_updates, h.state().ui.update_asked), (checks == 1, true), "{answer}");
+            assert_eq!(asked.get(), checks, "{answer}");
+            // Not asked again at the next start.
+            let prefs = serde_json::to_value(h.state().prefs()).unwrap();
+            let (mut b, _) = app_with_release(release_json(updates::current()));
+            b.apply_prefs(serde_json::from_value(prefs).unwrap());
+            b.logic(&egui::Context::default());
+            assert!(!matches!(b.dialog, Some(dialogs::Dialog::UpdatePermission)));
+        }
+        let mut web = app();
+        web.logic(&egui::Context::default());
+        assert!(web.dialog.is_none(), "no question where nothing can be checked");
+    }
+
+    fn release_json(version: &str) -> Value {
+        json!({"tag_name": format!("v{version}"), "draft": false, "prerelease": false,
+            "html_url": format!("https://github.com/chanonss/khiankrub/releases/tag/v{version}")})
+    }
+
+    /// At start-up the app asks once a day; a newer release shows the update bar, whose Download
+    /// opens the release page and whose Skip this version keeps that version quiet at later starts
+    /// (but not when asked from Help). The same version, or no hook, shows nothing.
+    #[test]
+    fn a_newer_release_shows_the_update_bar_once_a_day() {
+        use egui_kittest::kittest::Queryable;
+        let (a, asked) = app_with_release(release_json("99.0.0"));
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        assert_eq!(asked.get(), 1);
+        assert!(h.query_by_label("KhianKrub 99.0.0 is available.").is_some(), "the bar shows");
+        h.get_by_label("Download").click();
+        h.run_steps(2);
+        assert_eq!(h.state_mut().canvas.open_url.take(), None, "taken by the frame");
+        assert!(h.query_by_label("KhianKrub 99.0.0 is available.").is_none(), "the bar goes once used");
+        // The next start the same day doesn't ask again.
+        let prefs = serde_json::to_value(h.state().prefs()).unwrap();
+        let (mut b, asked_b) = app_with_release(release_json("99.0.0"));
+        b.apply_prefs(serde_json::from_value(prefs).unwrap());
+        b.logic(&egui::Context::default());
+        assert_eq!(asked_b.get(), 0, "once a day");
+        // Skip this version: a later start says nothing about it; Help › Check for Updates still does.
+        let (mut c, _) = app_with_release(release_json("99.0.0"));
+        c.logic(&egui::Context::default());
+        c.logic(&egui::Context::default());
+        c.run("ui.update", json!({"action": "skip"})).unwrap();
+        assert_eq!(c.ui.update_skipped, "99.0.0");
+        c.ui.update_checked_on.clear();
+        c.update_started = false;
+        c.logic(&egui::Context::default());
+        c.logic(&egui::Context::default());
+        assert!(c.updates.found.is_none(), "a skipped version stays quiet");
+        c.run("ui.checkForUpdates", json!({})).unwrap();
+        assert!(matches!(&c.dialog, Some(dialogs::Dialog::UpdateStatus { status: updates::Status::Checking })), "the box says it's checking");
+        c.logic(&egui::Context::default());
+        assert!(
+            matches!(&c.dialog, Some(dialogs::Dialog::UpdateStatus { status: updates::Status::Available(r) }) if r.version == "99.0.0"),
+            "asked by hand, the box offers it"
+        );
+        // The box closed before the answer (Cancel): a newer version falls back to the bar.
+        c.dialog = None;
+        c.run("ui.checkForUpdates", json!({})).unwrap();
+        c.dialog = None;
+        c.logic(&egui::Context::default());
+        assert_eq!(c.updates.found.as_ref().map(|r| r.version.as_str()), Some("99.0.0"));
+        // The current version: nothing at start-up, and "the latest version" when asked.
+        let (mut d, _) = app_with_release(release_json(updates::current()));
+        d.logic(&egui::Context::default());
+        d.logic(&egui::Context::default());
+        assert!(d.updates.found.is_none());
+        d.run("ui.checkForUpdates", json!({})).unwrap();
+        d.logic(&egui::Context::default());
+        assert!(matches!(&d.dialog, Some(dialogs::Dialog::UpdateStatus { status: updates::Status::Latest })), "the box says it's the latest");
+        // GitHub can't be reached: the box says so.
+        let mut f = WordApp::new(
+            Session::new(wordcraft_doc::Document::new()),
+            Services {
+                latest_release: Some(Box::new(|| {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let _ = tx.send(Err("no connection".into()));
+                    rx
+                })),
+                ..Services::default()
+            },
+        );
+        f.ui.check_updates = false;
+        f.run("ui.checkForUpdates", json!({})).unwrap();
+        f.logic(&egui::Context::default());
+        assert!(matches!(&f.dialog, Some(dialogs::Dialog::UpdateStatus { status: updates::Status::Failed(e) }) if e == "no connection"));
+        // Turned off: no question at start-up. And a build without the hook can't check.
+        let (mut e, asked_e) = app_with_release(release_json("99.0.0"));
+        e.run("ui.checkUpdates", json!({"value": false})).unwrap();
+        e.logic(&egui::Context::default());
+        assert_eq!(asked_e.get(), 0);
+        assert!(app().run("ui.checkForUpdates", json!({})).is_err());
+        assert!(e.run("ui.update", json!({"action": "nonsense"})).is_err());
+        assert!(e.run("ui.checkUpdates", json!({"value": "yes"})).is_err());
+    }
+
+    /// File › Home and Open's recent list: one document comes off, Clear all empties it, and with
+    /// Remember recently opened documents off the list is cleared and nothing new is added. The
+    /// setting is kept between runs; files are never touched.
+    #[test]
+    fn the_recent_list_can_drop_one_clear_all_or_stop_remembering() {
+        let mut a = app();
+        let opened = |a: &mut WordApp, path: &str| {
+            a.session.path = Some(std::path::PathBuf::from(path));
+            a.run("format.state", json!({})).unwrap();
+        };
+        for p in ["/docs/a.docx", "/docs/b.docx", "/docs/c.docx"] {
+            opened(&mut a, p);
+        }
+        assert_eq!(a.ui.recent, ["/docs/c.docx", "/docs/b.docx", "/docs/a.docx"]);
+        a.run("ui.recentRemove", json!({"path": "/docs/b.docx"})).unwrap();
+        assert_eq!(a.ui.recent, ["/docs/c.docx", "/docs/a.docx"]);
+        assert!(a.run("ui.recentRemove", json!({})).is_err(), "a path is needed");
+        a.run("ui.recentClear", json!({})).unwrap();
+        assert!(a.ui.recent.is_empty());
+        opened(&mut a, "/docs/d.docx");
+        assert_eq!(a.ui.recent, ["/docs/d.docx"]);
+        assert_eq!(a.run("ui.rememberRecent", json!({})).unwrap(), json!({"rememberRecent": true}), "on by default");
+        assert_eq!(a.run("ui.rememberRecent", json!({"value": false})).unwrap(), json!({"rememberRecent": false}));
+        assert!(a.ui.recent.is_empty(), "turning it off clears the list");
+        opened(&mut a, "/docs/e.docx");
+        assert!(a.ui.recent.is_empty(), "nothing is added while it's off");
+        assert!(a.run("ui.rememberRecent", json!({"value": "no"})).is_err());
+        let saved = serde_json::to_string(&a.prefs()).unwrap();
+        let mut b = app();
+        b.apply_prefs(serde_json::from_str(&saved).unwrap());
+        assert!(!b.ui.remember_recent);
+        let old: UiState = serde_json::from_str(r#"{"tab":"Insert"}"#).unwrap();
+        assert!(old.remember_recent, "settings saved before this remember documents");
+        for id in ["ui.recentRemove", "ui.recentClear", "ui.rememberRecent"] {
+            assert!(works_without_document(id), "{id}");
+        }
+    }
+
+    /// File › Home: pointing at a recent document shows its ✕, which takes it off the list, and
+    /// Clear all empties it. With remembering off, a note says where to turn it on.
+    #[test]
+    fn file_home_removes_a_recent_document_and_clears_all() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.ui.recent = vec!["/docs/one.docx".into(), "/docs/two.docx".into()];
+        a.run("ui.backstage", json!({"value": true, "page": "home"})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        assert!(h.query_by_label("Remove from list").is_none(), "the remove button shows only while pointed at");
+        h.get_by_label("one.docx").hover();
+        h.run_steps(2);
+        h.get_by_label("Remove from list").click();
+        h.run_steps(2);
+        assert_eq!(h.state().ui.recent, ["/docs/two.docx"]);
+        h.get_by_label("Clear all").click();
+        h.run_steps(2);
+        assert!(h.state().ui.recent.is_empty());
+        assert!(h.query_by_label("Clear all").is_none(), "nothing left to clear");
+        h.state_mut().run("ui.rememberRecent", json!({"value": false})).unwrap();
+        h.run_steps(2);
+        assert!(h.query_by_label_contains("doesn't remember the documents you open").is_some());
+    }
+
+    /// File › Options › Advanced › Editing: alignment guides are a UI command, on by default and
+    /// kept between runs.
+    #[test]
+    fn alignment_guides_are_a_ui_command_and_survive_a_restart() {
+        let mut a = app();
+        assert_eq!(a.run("ui.alignmentGuides", json!({})).unwrap(), json!({"alignmentGuides": true}), "on by default");
+        assert_eq!(a.run("ui.alignmentGuides", json!({"value": false})).unwrap(), json!({"alignmentGuides": false}));
+        for junk in [json!({"value": "no"}), json!({"value": 0}), json!({"value": null})] {
+            assert!(a.run("ui.alignmentGuides", junk).is_err());
+        }
+        assert!(!a.ui.alignment_guides, "a rejected value keeps the setting");
+        let saved = serde_json::to_string(&a.prefs()).unwrap();
+        let mut b = app();
+        b.apply_prefs(serde_json::from_str(&saved).unwrap());
+        assert!(!b.ui.alignment_guides);
+        let old: UiState = serde_json::from_str(r#"{"tab":"Insert"}"#).unwrap();
+        assert!(old.alignment_guides, "older settings leave it on");
+    }
+
+    /// File › Options › Advanced › Animation: the caret's animation is a UI command, kept between
+    /// runs.
+    #[test]
+    fn caret_animation_is_a_ui_command_and_survives_a_restart() {
+        let mut a = app();
+        assert_eq!(a.run("ui.caretAnimation", json!({})).unwrap(), json!({"caretAnimation": true}), "on by default; no value reads it");
+        assert_eq!(a.run("ui.caretAnimation", json!({"value": false})).unwrap(), json!({"caretAnimation": false}));
+        for junk in [json!({"value": "yes"}), json!({"value": 1}), json!({"value": null}), json!({"value": [true]})] {
+            assert!(a.run("ui.caretAnimation", junk).is_err());
+        }
+        assert!(!a.ui.caret_animation, "a rejected value keeps the setting");
+        let saved = serde_json::to_string(&a.prefs()).unwrap();
+        assert!(saved.contains(r#""caretAnimation":false"#), "{saved}");
+        let mut b = app();
+        b.apply_prefs(serde_json::from_str(&saved).unwrap());
+        assert!(!b.ui.caret_animation);
+        // Settings saved before the option existed leave it on.
+        let old: UiState = serde_json::from_str(r#"{"tab":"Insert"}"#).unwrap();
+        assert!(old.caret_animation && old.tab == "Insert");
+        assert_eq!(a.run("ui.caretAnimation", json!({"value": true})).unwrap()["caretAnimation"], true);
+    }
+
+    fn harness(a: WordApp) -> egui_kittest::Harness<'static, WordApp> {
+        egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        )
+    }
+
+    /// #766: started with nothing to open, the app shows File › Home (the Start screen) as Word
+    /// does. #1129: no document is open behind it, so Esc (or Back) shows an empty window, with
+    /// no page, the ribbon greyed out but for Help, and nothing to save on close. With the setting
+    /// off it starts in the editor, and `WordApp::new` alone (tests, ui_shot, windows opened for a
+    /// document) never shows it.
+    #[test]
+    fn start_screen_shows_file_home_and_esc_leaves_no_document() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        assert!(!a.ui.backstage, "`new` starts in the editor");
+        assert!(a.has_document());
+        a.ui.backstage_page = "print".into();
+        assert!(a.start_screen(), "on by default");
+        assert!(a.ui.backstage && a.ui.backstage_page == "home");
+        assert!(!a.has_document(), "no document behind the Start screen");
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("Blank document").is_some(), "Home lists Blank document and the templates");
+        assert!(h.query_by_label("Recent").is_some(), "and the Recent list");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        let a = h.state_mut();
+        assert!(!a.ui.backstage, "Esc leaves the Start screen");
+        assert!(!a.has_document(), "for an empty window, not a blank document");
+        assert_eq!(a.sent_title, "KhianKrub", "the window is titled with the app alone");
+        // The ribbon's commands are off, but Help, the File tab and the settings work.
+        for id in ["format.bold", "text.insert", "file.save", "file.saveAs", "file.print", "edit.paste", "insert.table", "ui.print"] {
+            assert!(!widgets::enabled(a, id), "{id} is off with no document");
+        }
+        for id in ["file.new", "file.open", "ui.backstage", "ui.tab", "file.options", "ui.theme"] {
+            assert!(widgets::enabled(a, id), "{id} works with no document");
+        }
+        assert!(!chrome::qat_enabled(a, "file.save"));
+        // Only the listed interface commands work: the ones that act on the document don't.
+        for id in ["ui.contextMenu", "ui.render", "ui.linkTextBox", "ui.zotero.refresh", "ui.unlistedCommand"] {
+            assert!(!works_without_document(id), "{id} needs a document");
+        }
+        let refused = a.run("ui.zotero.status", json!({})).unwrap_err();
+        assert!(refused.contains("No document is open"), "refused before it runs: {refused}");
+        assert!(works_without_document("font.add"), "a font file dropped on the empty window is added");
+        // Neither keys nor commands reach the hidden placeholder.
+        assert!(a.run("text.insert", json!({"text": "Hello"})).is_err());
+        assert!(a.execute("format.bold", json!({})).is_err());
+        h.event(egui::Event::Text("typed".into()));
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        let a = h.state_mut();
+        assert_eq!(a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).trim(), "");
+        assert!(!a.session.dirty && !a.has_document());
+        assert!(a.close_requested(), "closing asks nothing");
+        assert!(a.dialog.is_none());
+
+        let mut b = app();
+        b.run("ui.startScreen", json!({"value": false})).unwrap();
+        assert!(!b.start_screen(), "off: today's behaviour");
+        assert!(!b.ui.backstage && b.has_document());
+    }
+
+    /// Back from the Start screen leaves the empty window: its File tab can still be clicked
+    /// (only Share, Editing and Comments are greyed out), and File › Blank document opens one.
+    /// The tabs were drawn inside the greyed-out part of the strip, so File couldn't be clicked
+    /// and there was no way to open or create a document.
+    #[test]
+    fn the_empty_window_s_file_tab_can_be_clicked() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut a = app();
+        a.start_screen();
+        let mut h = harness(a);
+        h.run_steps(4);
+        h.get_by_label("Back").click();
+        h.run_steps(4);
+        assert!(!h.state().ui.backstage && !h.state().has_document(), "the empty window");
+        h.get_by_label("Account").click();
+        h.run_steps(4);
+        // Comments is in the file name's menu, which an empty window doesn't open: nothing to comment on.
+        assert!(h.query_by_label("Comments").is_none(), "Comments isn't offered");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        let file = h.get_by_role_and_label(egui::accesskit::Role::Button, "File");
+        assert!(!file.accesskit_node().is_disabled(), "File is not greyed out");
+        file.click();
+        h.run_steps(4);
+        assert!(h.state().ui.backstage, "File opens the Backstage");
+        h.get_by_label("Blank document").click();
+        h.run_steps(4);
+        assert!(h.state().has_document() && !h.state().ui.backstage, "a document is open");
+    }
+
+    /// #1129: the empty window's File tab goes back to the Backstage with only Home, New, Open
+    /// and Options; picking Blank document there opens one, ready for typing.
+    #[test]
+    fn blank_document_opens_a_document_from_the_start_screen() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.start_screen();
+        a.run("ui.backstage", json!({"value": false})).unwrap();
+        a.run("ui.backstage", json!({"value": true, "page": "info"})).unwrap();
+        let first = a.session.document_id();
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert_eq!(h.state().ui.backstage_page, "home", "Info needs a document");
+        h.get_by_label("Blank document").click();
+        h.run_steps(4);
+        let a = h.state_mut();
+        assert!(a.has_document() && !a.ui.backstage, "Blank document opens one");
+        assert_ne!(a.session.document_id(), first);
+        assert!(widgets::enabled(a, "format.bold"));
+        a.run("text.insert", json!({"text": "Hello"})).unwrap();
+        assert_eq!(a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).trim(), "Hello");
+        assert!(a.sent_title.starts_with(&a.title_stem()), "{}", a.sent_title);
+    }
+
+    /// #1129: a template or a file opened from the Start screen (or handed over later) is the
+    /// document; a failed open leaves the window empty.
+    #[test]
+    fn templates_and_files_open_from_the_start_screen() {
+        let mut a = app();
+        a.start_screen();
+        a.run("file.new", json!({"template": "letter"})).unwrap();
+        assert!(a.has_document());
+
+        let dir = scratch("start-screen-open");
+        let path = docx_on_disk(&dir, "Signed copy");
+        let mut b = app();
+        b.start_screen();
+        assert!(b.run("file.open", json!({"path": dir.join("missing.docx").to_string_lossy()})).is_err());
+        assert!(!b.has_document(), "a failed open opens nothing");
+        b.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        assert!(b.has_document());
+        assert!(body_text(&b).contains("Signed copy"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The Start screen setting is a UI command, kept between runs; settings saved before it
+    /// existed leave it on, and opening saved settings never reopens the Backstage by itself.
+    #[test]
+    fn start_screen_setting_is_a_ui_command_and_survives_a_restart() {
+        let mut a = app();
+        assert_eq!(a.run("ui.startScreen", json!({})).unwrap(), json!({"startScreen": true}), "on by default; no value reads it");
+        assert_eq!(a.run("ui.startScreen", json!({"value": false})).unwrap(), json!({"startScreen": false}));
+        for junk in [json!({"value": "yes"}), json!({"value": 1}), json!({"value": null}), json!({"value": [true]})] {
+            assert!(a.run("ui.startScreen", junk).is_err());
+        }
+        assert!(!a.ui.start_screen, "a rejected value keeps the setting");
+        let saved = serde_json::to_string(&a.prefs()).unwrap();
+        assert!(saved.contains(r#""startScreen":false"#), "{saved}");
+        let mut b = app();
+        b.apply_prefs(serde_json::from_str(&saved).unwrap());
+        assert!(!b.ui.start_screen && !b.start_screen());
+        let old: UiState = serde_json::from_str(r#"{"tab":"Insert"}"#).unwrap();
+        assert!(old.start_screen, "settings from before the option leave it on");
+        let mut c = app();
+        c.apply_prefs(old);
+        assert!(!c.ui.backstage, "applying settings alone stays in the editor");
+        assert!(c.start_screen() && c.ui.backstage_page == "home");
+    }
+
+    /// Insert › Icons (#309) opens the icon picker from the ribbon; an id inserts without it.
+    #[test]
+    fn icons_button_opens_the_picker_and_ids_insert_directly() {
+        let mut a = app();
+        a.run("insert.icon", json!({})).unwrap();
+        assert_eq!(a.dialog.as_ref().map(dialogs::Dialog::name), Some("icons"));
+        a.dialog = None;
+        let r = a.run("insert.icon", json!({"id": "sun", "size": 36})).unwrap();
+        assert_eq!(r["icon"], "sun");
+        assert!(a.dialog.is_none(), "an id inserts without the dialog");
+        assert!(a.selected_picture_media().is_some());
+    }
+
+    /// Table Layout › Properties (#44) opens the dialog from the ribbon; OK sends only what
+    /// changed, as one `table.properties` step. Scripts with settings never see the dialog.
+    #[test]
+    fn table_properties_button_opens_the_dialog() {
+        let mut a = app();
+        a.run("insert.table", json!({"rows": 2, "cols": 2})).unwrap();
+        a.run("table.properties", json!({})).unwrap();
+        let Some(dialogs::Dialog::TableProperties { form, basis }) = a.dialog.clone() else { panic!("no dialog: {:?}", a.dialog) };
+        assert_eq!(form.changes(&basis), json!({}), "untouched, nothing changes");
+        let mut f = (*form).clone();
+        f.align = "center".into();
+        f.row_height_on = true;
+        f.row_height = 1.27; // centimetres (UNITS.1): half an inch
+        f.row_exact = true;
+        f.header_row = true;
+        let changes = f.changes(&basis);
+        assert_eq!(changes, json!({"align": "center", "rowHeight": 36.0, "rowHeightRule": "exact", "headerRow": true}));
+        a.dialog = None;
+        a.run("table.properties", changes).unwrap();
+        assert!(a.dialog.is_none(), "settings apply without the dialog");
+        let (tp, _, _) = a.session.sel.focus.path.cell().unwrap();
+        let t = a.session.doc.table(a.session.sel.focus.story, &tp).unwrap();
+        assert_eq!(t.props.align, Some(wordcraft_doc::props::Align::Center));
+        assert_eq!((t.rows[0].props.height, t.rows[0].props.header), (Some(36.0), true));
+        assert_eq!(dialogs::TableForm::read(&a).unwrap().changes(&f), json!({}), "the dialog reopens with the new values");
+        // Table direction (#362) is one more setting of the same step.
+        let mut g = dialogs::TableForm::read(&a).unwrap();
+        let basis = g.clone();
+        g.rtl = true;
+        assert_eq!(g.changes(&basis), json!({"rtl": true}));
+    }
+
+    /// Table Properties shows the table's default cell margins (top, left, bottom, right) and OK
+    /// sends them as `cellMargins` in points; the dialog reopens with them, and a cell keeps any
+    /// margins of its own.
+    #[test]
+    fn table_properties_edits_the_default_cell_margins() {
+        let mut a = app();
+        a.run("insert.table", json!({"rows": 2, "cols": 2})).unwrap();
+        let k = options::unit().pt_per_unit();
+        let basis = dialogs::TableForm::read(&a).unwrap();
+        assert!(basis.margins.iter().any(|m| *m > 0.0), "a new table has Word's default margins: {:?}", basis.margins);
+        let mut f = basis.clone();
+        f.margins = [10.0 / k, 12.0 / k, 14.0 / k, 16.0 / k];
+        let changes = f.changes(&basis);
+        let sent: Vec<f64> = ["top", "left", "bottom", "right"].iter().map(|n| changes["cellMargins"][n].as_f64().unwrap()).collect();
+        assert!(sent.iter().zip([10.0, 12.0, 14.0, 16.0]).all(|(a, b)| (a - b).abs() < 1e-3), "{sent:?}");
+        a.run("table.properties", changes).unwrap();
+        let (tp, _, _) = a.session.sel.focus.path.cell().unwrap();
+        let t = a.session.doc.table(a.session.sel.focus.story, &tp).unwrap();
+        let got = wordcraft_layout::cell_margins(&a.session.doc, t, 1, 1);
+        assert!(got.iter().zip([10.0, 12.0, 14.0, 16.0]).all(|(a, b)| (a - b).abs() < 1e-3), "{got:?}");
+        assert_eq!(dialogs::TableForm::read(&a).unwrap().changes(&f), json!({}), "the dialog reopens with the new margins");
+        // Nothing sent when the margins are untouched, and the range is kept.
+        assert_eq!(f.changes(&f), json!({}));
+        a.run("table.properties", json!({"cellMargins": {"top": 9999, "left": -5, "bottom": 1, "right": 2}})).unwrap();
+        let t = a.session.doc.table(a.session.sel.focus.story, &tp).unwrap();
+        assert_eq!(wordcraft_layout::default_cell_margins(&a.session.doc, t), [144.0, 0.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn table_properties_backgrounds_apply_by_scope_and_undo_together() {
+        let mut a = app();
+        a.run("insert.table", json!({"rows": 2, "cols": 2})).unwrap();
+        a.run("text.insert", json!({"text": "ทดสอบตาราง"})).unwrap();
+        let basis = dialogs::TableForm::read(&a).unwrap();
+        let (table_path, _, _) = a.session.sel.focus.path.cell().unwrap();
+        let original_borders = a.session.doc.table(a.session.sel.focus.story, &table_path).unwrap().props.borders;
+        let mut form = basis.clone();
+        form.table_background = "FFFFCC".into();
+        form.row_background = "CCFFCC".into();
+        form.cell_background = "CCCCFF".into();
+        form.borders.top = Some(wordcraft_doc::props::Border::single(2.0));
+        let changes = form.changes(&basis);
+        a.run("table.properties", changes).unwrap();
+        let (tp, r, c) = a.session.sel.focus.path.cell().unwrap();
+        let table = a.session.doc.table(a.session.sel.focus.story, &tp).unwrap();
+        assert_eq!(table.props.shading, wordcraft_doc::Rgb::parse("FFFFCC"));
+        assert_eq!(table.props.borders.unwrap().top.unwrap().width, 2.0);
+        assert_eq!(table.rows[r].cells[c].props.shading, wordcraft_doc::Rgb::parse("CCCCFF"));
+        let other = if c == 0 { 1 } else { 0 };
+        assert_eq!(table.rows[r].cells[other].props.shading, wordcraft_doc::Rgb::parse("CCFFCC"));
+        a.run("edit.undo", json!({})).unwrap();
+        let table = a.session.doc.table(a.session.sel.focus.story, &tp).unwrap();
+        assert_eq!(table.props.shading, None);
+        assert_eq!(table.props.borders, original_borders);
+        assert_eq!(table.rows[r].cells[c].props.shading, None);
+        assert_eq!(table.rows[r].cells[other].props.shading, None);
+    }
+
+    /// Owner, 2026-11-17: Table Properties shows a column width on the page as it changes,
+    /// before OK, and tints the column; Cancel takes it back, and OK makes it one undo step.
+    #[test]
+    fn table_properties_previews_column_widths_until_ok_or_cancel() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.run("insert.table", json!({"rows": 2, "cols": 3})).unwrap();
+        a.run("table.autofit", json!({"mode": "window"})).unwrap();
+        let grid = |a: &WordApp| a.session.doc.body.iter().find_map(|b| b.as_table()).unwrap().grid.clone();
+        let before = grid(&a);
+        let depth = a.session.undo_depth();
+        let open = |a: &mut WordApp, narrower: bool| {
+            a.run("table.properties", json!({})).unwrap();
+            if let Some(dialogs::Dialog::TableProperties { form, .. }) = &mut a.dialog {
+                form.page = 2;
+                if narrower {
+                    form.column_widths[0] *= 0.5;
+                }
+            }
+        };
+        let harness = |a: WordApp| {
+            egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_ui_state(
+                |ui, app: &mut WordApp| {
+                    let ctx = ui.ctx().clone();
+                    app.logic(&ctx);
+                    app.ui(ui);
+                },
+                a,
+            )
+        };
+        open(&mut a, true);
+        let mut h = harness(a);
+        h.run_steps(3);
+        // Shown before OK: the first column is half as wide, the table still fits the window.
+        let now = grid(h.state());
+        assert!((now[0] - before[0] * 0.5).abs() < 0.01, "{now:?}");
+        assert!((now.iter().sum::<f32>() - before.iter().sum::<f32>()).abs() < 0.01);
+        assert_eq!(h.state().column_highlight, vec![0], "the adjusted column is tinted");
+        assert_eq!(h.state().session.undo_depth(), depth + 1, "the preview is one step, replaced as it changes");
+        h.get_by_label("Cancel").click();
+        h.run_steps(3);
+        assert_eq!(grid(h.state()), before, "Cancel takes the preview back");
+        assert_eq!(h.state().session.undo_depth(), depth);
+        assert!(h.state().column_highlight.is_empty());
+        // OK keeps it, as one undo step.
+        open(h.state_mut(), true);
+        h.run_steps(3);
+        h.get_by_label("OK").click();
+        h.run_steps(3);
+        assert!((grid(h.state())[0] - before[0] * 0.5).abs() < 0.01);
+        assert_eq!(h.state().session.undo_depth(), depth + 1);
+        let mut a = h.into_state();
+        a.run("edit.undo", json!({})).unwrap();
+        assert_eq!(grid(&a), before);
+    }
+
+    #[test]
+    fn table_properties_reset_discards_pending_changes_on_all_pages() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.run("insert.table", json!({"rows": 2, "cols": 2})).unwrap();
+        a.run("table.properties", json!({})).unwrap();
+        if let Some(dialogs::Dialog::TableProperties { form, .. }) = &mut a.dialog {
+            form.page = 5;
+            form.cell_background = "CCCCFF".into();
+            form.borders.top = Some(wordcraft_doc::props::Border::single(2.0));
+        }
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        assert!(h.query_by_label("Table borders").is_some());
+        h.get_by_label("Reset").click();
+        h.run_steps(3);
+        let Some(dialogs::Dialog::TableProperties { form, basis }) = &h.state().dialog else { panic!("table dialog should remain open") };
+        assert_eq!(form.page, 5);
+        assert_eq!(form.changes(basis), json!({}));
+    }
+
+    /// Home › Font › Enclose Characters (#297): the button opens the dialog on the selected
+    /// character; the dialog's OK is `format.enclose`, and it reopens showing the enclosure.
+    #[test]
+    fn enclose_characters_button_opens_the_dialog() {
+        let mut a = app();
+        a.run("text.insert", json!({"text": "a 字 b"})).unwrap();
+        a.run("select.text", json!({"text": "字"})).unwrap();
+        a.run("format.enclose", json!({})).unwrap();
+        let Some(dialogs::Dialog::Enclose { style, text, shape }) = a.dialog.clone() else { panic!("no dialog: {:?}", a.dialog) };
+        assert_eq!((style.as_str(), text.as_str(), shape.as_str()), ("shrink", "字", "circle"));
+        a.dialog = None;
+        a.run("format.enclose", json!({"shape": "square", "style": "enlarge", "text": "字"})).unwrap();
+        assert!(a.dialog.is_none(), "a shape applies without the dialog");
+        a.run("format.enclose", json!({})).unwrap();
+        let Some(dialogs::Dialog::Enclose { style, shape, .. }) = a.dialog.clone() else { panic!("no dialog") };
+        assert_eq!((style.as_str(), shape.as_str()), ("enlarge", "square"));
+    }
+
+    /// Issue #772: the Find and Replace dialog left focus on the document, so typing didn't go into
+    /// Find what. (Ctrl/⌘+F now searches in the Navigation pane, as in Word (#712), so this opens
+    /// the dialog with Ctrl/⌘+H.)
+    #[test]
+    fn find_shortcut_focuses_find_what() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        let frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            let input = egui::RawInput { events, ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        // The first frames install fonts; the canvas appears after them.
+        for _ in 0..3 {
+            frame(&mut a, Vec::new());
+        }
+        let key = egui::Event::Key { key: egui::Key::H, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        frame(&mut a, vec![key]);
+        for _ in 0..2 {
+            frame(&mut a, Vec::new());
+        }
+        assert!(ctx.memory(|m| m.has_focus(egui::Id::new("find_what"))), "Find what has the focus");
+        frame(&mut a, vec![egui::Event::Text("abc".into())]);
+        let Some(dialogs::Dialog::Find { query, .. }) = &a.dialog else { panic!("no Find dialog") };
+        assert!(query.ends_with("abc"), "typing went into Find what: {query:?}");
+        assert!(a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).is_empty(), "nothing was typed into the document");
+    }
+
+    /// Issue #139: Ctrl+wheel over the page didn't zoom.
+    #[test]
+    fn ctrl_wheel_over_canvas_zooms() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        // The first frames install fonts; the canvas appears after them.
+        for _ in 0..3 {
+            frame(&mut a, Vec::new());
+        }
+        let over_page = a.canvas.canvas_rect.unwrap().center();
+        frame(&mut a, vec![egui::Event::PointerMoved(over_page)]);
+        let before = a.canvas.scale;
+        let wheel = |y: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, y),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        frame(&mut a, vec![wheel(1.0)]);
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        assert!(a.canvas.scale > before * 1.05, "Ctrl+wheel up zooms in: {before} -> {}", a.canvas.scale);
+        let zoomed = a.canvas.scale;
+        frame(&mut a, vec![wheel(-1.0)]);
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        assert!(a.canvas.scale < zoomed, "Ctrl+wheel down zooms out");
+    }
+
+    /// Issue #1223: Ctrl+wheel zoomed around the top of the scroll range, not the pointer, so the
+    /// page slid away under it while zooming; once the pages reflowed into rows the view glided
+    /// back to the caret. The place under the pointer stays put, rows or not. The events are the
+    /// ones egui-winit sends on Linux: Ctrl sets both `ctrl` and `command`.
+    #[test]
+    fn ctrl_wheel_zoom_keeps_the_place_under_the_pointer() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        a.run("text.insert", json!({"text": "lorem ipsum dolor sit amet consectetur ".repeat(4000)})).unwrap();
+        a.run("caret.docStart", json!({})).unwrap();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1258.0, 800.0));
+        // Navigation hidden: the document column these zoom and scroll checks were written for.
+        crate::panes::set_left_shown(&mut a, &ctx, false);
+        // The same 1258 px page area as before the side panel was persistent (the pages' place
+        // is sensitive to its width): both panels hidden, so the window is the page area.
+        crate::panes::set_right_collapsed(&ctx, true);
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        for _ in 0..3 {
+            frame(&mut a, Vec::new());
+        }
+        let pointer = a.canvas.canvas_rect.unwrap().center();
+        frame(&mut a, vec![egui::Event::PointerMoved(pointer)]);
+        let wheel = |y: f32, modifiers| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, y),
+            phase: egui::TouchPhase::Move,
+            modifiers,
+        };
+        // Away from the caret, several pages down.
+        for _ in 0..60 {
+            frame(&mut a, vec![wheel(-1.0, egui::Modifiers::NONE)]);
+        }
+        for _ in 0..60 {
+            frame(&mut a, Vec::new());
+        }
+        assert!(a.canvas.scroll_offset.y > 500.0, "scrolled down: {:?}", a.canvas.scroll_offset);
+        let page = canvas::nearest_page(&a.canvas.page_rects, pointer).unwrap();
+        assert!(page >= 3, "a few pages down: page {page}");
+        let under = |a: &WordApp| (pointer - a.canvas.page_rects[page].min) / a.canvas.scale;
+        let at = under(&a);
+        let linux_ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        frame(&mut a, vec![egui::Event::ModifiersChanged(linux_ctrl)]);
+        let (cols, before) = (a.canvas.cols, a.canvas.scale);
+        for n in 0..40 {
+            let events = if n % 8 == 0 { vec![wheel(-1.0, linux_ctrl)] } else { Vec::new() };
+            frame(&mut a, events);
+            let now = under(&a);
+            // Across, the place can only be kept while the pages stay one per row: in rows they
+            // fit the window side by side and there is nothing to scroll sideways.
+            // Within a couple of screen pixels (2.5: the frame the pages reflow into rows can land
+            // exactly 2 px off, as pages snap to whole pixels; seen with the 60 px ribbon).
+            let off = (now - at) * a.canvas.scale;
+            let across = a.canvas.cols > cols || off.x.abs() < 2.0;
+            assert!(
+                across && off.y.abs() < 2.5,
+                "frame {n} at {:.0}%: {now:?} on page {page}, was {at:?}",
+                a.canvas.scale / canvas::PX_PER_PT * 100.0
+            );
+        }
+        assert!(a.canvas.scale < before * 0.6, "zoomed out: {before} -> {}", a.canvas.scale);
+        assert!(a.canvas.cols > cols, "the pages reflowed into rows on the way");
+    }
+
+    /// Issue #67: View › Zoom In from a fit mode zoomed *out*: Page Width showed 163% but Zoom In
+    /// stepped from the stale manual 100% to 110%.
+    #[test]
+    fn view_tab_zoom_steps_from_the_shown_zoom_in_fit_modes() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        a.run("ui.tab", json!({"tab": "View"})).unwrap();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        // Navigation hidden: the document column these zoom and scroll checks were written for.
+        crate::panes::set_left_shown(&mut a, &ctx, false);
+        let frame = |a: &mut WordApp| {
+            for _ in 0..4 {
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    a.logic(ui.ctx());
+                    a.ui(ui);
+                })
+                .drop_without_applying_deltas();
+            }
+            a.canvas.scale / canvas::PX_PER_PT
+        };
+        let base = frame(&mut a);
+        assert!((base - 1.0).abs() < 1e-3);
+        for fit in ["view.pageWidth", "view.onePage", "view.multiplePages"] {
+            a.run(fit, json!({})).unwrap();
+            let fitted = frame(&mut a);
+            assert!((fitted - base).abs() > 0.05, "{fit} changes the zoom");
+            assert!((a.session.view.zoom - fitted).abs() < 1e-3, "{fit}: session zoom follows the shown zoom");
+            a.run("view.zoomIn", json!({})).unwrap();
+            let zin = frame(&mut a);
+            assert!(zin > fitted, "{fit}: Zoom In zooms in: {fitted} -> {zin}");
+            a.run(fit, json!({})).unwrap();
+            frame(&mut a);
+            a.run("view.zoomOut", json!({})).unwrap();
+            let zout = frame(&mut a);
+            assert!(zout < fitted, "{fit}: Zoom Out zooms out: {fitted} -> {zout}");
+            // The Zoom dialog opens at the shown zoom.
+            a.run(fit, json!({})).unwrap();
+            frame(&mut a);
+            a.run("ui.dialog", json!({"name": "zoom"})).unwrap();
+            assert!(matches!(a.dialog, Some(dialogs::Dialog::Zoom { percent }) if (percent - (fitted * 100.0).round()).abs() < 1.0));
+            a.dialog = None;
+        }
+        a.run("view.zoom100", json!({})).unwrap();
+        assert!((frame(&mut a) - 1.0).abs() < 1e-3);
+    }
+
+    /// Issue #122: touchpad deltas scroll the page 1:1 at once; a wheel notch eases in to about
+    /// three lines.
+    #[test]
+    fn touchpad_scrolls_one_to_one_and_wheel_notches_ease_in() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 600.0));
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        for _ in 0..3 {
+            frame(&mut a, Vec::new());
+        }
+        let over_page = a.canvas.canvas_rect.unwrap().center();
+        frame(&mut a, vec![egui::Event::PointerMoved(over_page)]);
+        let wheel = |unit, y: f32, phase| egui::Event::MouseWheel { unit, delta: egui::vec2(0.0, y), phase, modifiers: egui::Modifiers::NONE };
+        let start = a.canvas.scroll_offset.y;
+        frame(&mut a, vec![wheel(egui::MouseWheelUnit::Point, -40.0, egui::TouchPhase::Start)]);
+        assert_eq!(a.canvas.scroll_offset.y, start + 40.0, "the first touchpad delta lands in the same frame");
+        // Fingers lift; the coast after it is left to the unit tests (crate::scroll).
+        frame(&mut a, vec![wheel(egui::MouseWheelUnit::Point, 0.0, egui::TouchPhase::End)]);
+        a.canvas.wheel = Default::default();
+        let at = a.canvas.scroll_offset.y;
+        frame(&mut a, vec![wheel(egui::MouseWheelUnit::Line, -1.0, egui::TouchPhase::Move)]);
+        let first = a.canvas.scroll_offset.y - at;
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        let notch = crate::scroll::notch_px(a.canvas.scale / crate::canvas::PX_PER_PT);
+        assert!(first > 0.0 && first < notch, "a notch eases in: {first}");
+        assert!((a.canvas.scroll_offset.y - at - notch).abs() < 0.5, "a notch scrolls {notch}: {}", a.canvas.scroll_offset.y - at);
+    }
+
+    /// Reading Mode: reflowed viewport-height columns, horizontal wheel/navigation, exit restores
+    /// Print Layout without editing or changing the document's page setup.
+    #[test]
+    fn reading_mode_columns_wheel_turns_and_navigation() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        a.run("text.insert", json!({"text": "One readable paragraph in many narrow columns. ".repeat(300)})).unwrap();
+        a.run("caret.set", json!({"pos": wordcraft_doc::Pos::body(0, 0)})).unwrap();
+        let original = a.session.doc.settings.clone();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 740.0));
+        // Navigation hidden: the document column these zoom and scroll checks were written for.
+        crate::panes::set_left_shown(&mut a, &ctx, false);
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>, screen| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        for _ in 0..3 {
+            frame(&mut a, vec![], screen);
+        }
+        a.run("view.readMode", json!({})).unwrap();
+        for _ in 0..3 {
+            frame(&mut a, vec![], screen);
+        }
+        let rects = &a.canvas.page_rects;
+        assert!(rects.len() > 5, "reading should reflow: {}", rects.len());
+        assert_eq!(a.canvas.cols, rects.len(), "one unwrapped row");
+        assert!((rects[0].top() - rects[1].top()).abs() < 0.1);
+        assert!(rects[1].left() > rects[0].right());
+        assert!((rects[0].height() - (a.canvas.canvas_rect.unwrap().height() - 36.0)).abs() < 2.0);
+        let initial_width = a.session.view.read_width;
+        // A simple mouse click in a later visible column must neither pull that column
+        // to the leading edge nor select text under the stationary, held pointer.
+        let click = a.canvas.page_rects[2].center();
+        assert!(a.canvas.canvas_rect.unwrap().contains(click));
+        let initial_scroll = a.canvas.scroll_offset.x;
+        let button =
+            |pressed| egui::Event::PointerButton { pos: click, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        frame(&mut a, vec![egui::Event::PointerMoved(click), button(true)], screen);
+        assert_eq!(a.session.layout().caret_on(&a.session.sel.focus, a.session.page_hint).unwrap().page, 2);
+        frame(&mut a, vec![], screen); // mouse is still held at the same coordinates
+        assert!((a.canvas.scroll_offset.x - initial_scroll).abs() < 0.5, "click must not scroll a later column to the left");
+        assert!(a.session.sel.is_collapsed(), "stationary click must not create a selection");
+        frame(&mut a, vec![button(false)], screen);
+        frame(&mut a, vec![], screen);
+        assert!((a.canvas.scroll_offset.x - initial_scroll).abs() < 0.5);
+        assert!(a.session.sel.is_collapsed());
+        // An explicit caret move outside the visible columns must still reveal its destination.
+        a.run("caret.set", json!({"pos": wordcraft_doc::Pos::body(0, 5000)})).unwrap();
+        frame(&mut a, vec![], screen);
+        assert!(a.canvas.scroll_offset.x > initial_scroll + a.session.view.read_width * a.canvas.scale);
+        a.run("caret.set", json!({"pos": wordcraft_doc::Pos::body(0, 0)})).unwrap();
+        frame(&mut a, vec![], screen);
+        assert!((a.canvas.scroll_offset.x - initial_scroll).abs() < 0.5);
+        let over = a.canvas.canvas_rect.unwrap().center();
+        frame(&mut a, vec![egui::Event::PointerMoved(over)], screen);
+        frame(
+            &mut a,
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -65.0),
+                phase: egui::TouchPhase::Start,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            screen,
+        );
+        let step = a.session.view.read_width * a.canvas.scale + 18.0;
+        assert!(a.canvas.scroll_offset.x > 0.0 && a.canvas.scroll_offset.x < step, "a wheel turn animates instead of jumping");
+        let first = a.canvas.scroll_offset.x;
+        frame(&mut a, vec![], screen);
+        assert!(a.canvas.scroll_offset.x > first, "smooth motion continues after the wheel event");
+        for _ in 0..23 {
+            frame(&mut a, vec![], screen);
+        }
+        assert!((a.canvas.scroll_offset.x - step).abs() < 1.0, "animation settles exactly on column boundary");
+        assert_eq!(a.canvas.scroll_offset.y, 0.0);
+        canvas::turn_read_page(&mut a, 1.0);
+        for _ in 0..25 {
+            frame(&mut a, vec![], screen);
+        }
+        assert!((a.canvas.scroll_offset.x - 2.0 * step).abs() < 1.0);
+        let x = a.canvas.scroll_offset.x;
+        // A heading navigation request must position its column at the leading edge,
+        // not wherever egui's generic scroll_to_rect decides the caret is visible.
+        let target = wordcraft_doc::Pos::body(0, 5000);
+        a.run("view.navigationPane", json!({"value": true})).unwrap();
+        a.run("caret.set", json!({"pos": target})).unwrap();
+        a.canvas.nav_to_caret = true;
+        a.canvas.scroll_to_caret = false;
+        frame(&mut a, vec![], screen);
+        let page = a.session.layout().caret_on(&a.session.sel.focus, a.session.page_hint).unwrap().page;
+        let step = a.session.view.read_width * a.canvas.scale + 18.0;
+        assert!((a.canvas.scroll_offset.x - (page as f32 * step)).abs() < 1.0, "heading must align its column beside the navigation pane");
+        assert!(a.canvas.scroll_offset.x != x);
+        // Resizing changes the content width (reflow), not the zoom or the print paper width.
+        let narrow = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(850.0, 630.0));
+        let before_resize = a.canvas.scroll_offset.x;
+        let before_layout = a.session.layout();
+        let anchor = a.canvas.read_first_visible.clone().unwrap();
+        frame(&mut a, vec![], narrow);
+        assert!(std::sync::Arc::ptr_eq(&before_layout, &a.session.layout()), "resize frames reuse cached pagination");
+        assert!((a.canvas.scroll_offset.x - before_resize).abs() < 1.0, "no jump while resize is in progress");
+        assert_eq!(a.session.view.read_width, initial_width, "expensive repagination is deferred during resizing");
+        for _ in 0..15 {
+            frame(&mut a, vec![], narrow);
+        }
+        assert_ne!(a.session.view.read_width, initial_width);
+        assert!(!std::sync::Arc::ptr_eq(&before_layout, &a.session.layout()), "stable viewport commits one repagination");
+        let target_page = a.session.layout().caret_on(&anchor, 0).unwrap().page;
+        let new_step = a.session.view.read_width * a.canvas.scale + 18.0;
+        assert!(
+            (a.canvas.scroll_offset.x - target_page as f32 * new_step).abs() < 1.0,
+            "resize must preserve visible text anchor, not jump to editing caret"
+        );
+        assert!((a.canvas.scale - canvas::PX_PER_PT).abs() < 0.01);
+        a.run("view.readColumnWidth", json!({"value": "page"})).unwrap();
+        frame(&mut a, vec![], narrow);
+        assert!(a.session.view.read_width <= 612.0);
+        a.run("view.readTextSize", json!({"value": 125})).unwrap();
+        frame(&mut a, vec![], narrow);
+        assert!((a.canvas.scale / canvas::PX_PER_PT - 1.25).abs() < 0.01);
+        // The Edit Document button works even when the navigation pane owns focus.
+        a.run("view.printLayout", json!({})).unwrap();
+        frame(&mut a, vec![], narrow);
+        assert!(!a.session.view.read_mode);
+        assert_eq!(a.session.view.mode, wordcraft_layout::ViewMode::Print);
+        assert_eq!(a.session.doc.settings, original);
+    }
+
+    /// An app whose host reports the system's animation setting as `system` holds it.
+    fn app_with_system_animations(system: &std::rc::Rc<std::cell::Cell<Option<bool>>>) -> WordApp {
+        let system = system.clone();
+        let services = Services { animations_enabled: Some(Box::new(move || system.get())), ..Default::default() };
+        WordApp::new(Session::new(wordcraft_doc::Document::new()), services)
+    }
+
+    /// Animation effects: "Use system setting" (the default) follows what the host reports and is
+    /// on when it reports nothing; On and Off ignore the system. The choice is kept between runs.
+    #[test]
+    fn animation_effects_setting_follows_the_system_and_survives_a_restart() {
+        use theme::Animations;
+        for (setting, system, on) in [
+            (Animations::System, None, true),
+            (Animations::System, Some(true), true),
+            (Animations::System, Some(false), false),
+            (Animations::On, Some(false), true),
+            (Animations::Off, Some(true), false),
+            (Animations::Off, None, false),
+        ] {
+            assert_eq!(setting.enabled(system), on, "{setting:?} with the system at {system:?}");
+        }
+        // No host hook (tests, headless screenshots): nothing is reported, so they are on.
+        let mut a = app();
+        assert_eq!(a.run("ui.animations", json!({})).unwrap(), json!({"animations": "system", "enabled": true, "system": null}));
+        // The system has them off, as Windows reports with Animation effects switched off.
+        let system = std::rc::Rc::new(std::cell::Cell::new(Some(false)));
+        let mut a = app_with_system_animations(&system);
+        assert_eq!(a.run("ui.animations", json!({})).unwrap(), json!({"animations": "system", "enabled": false, "system": false}));
+        assert_eq!(a.run("ui.animations", json!({"value": "On"})).unwrap()["enabled"], true);
+        system.set(Some(true));
+        assert_eq!(a.run("ui.animations", json!({"value": "off"})).unwrap(), json!({"animations": "off", "enabled": false, "system": true}));
+        assert!(a.run("ui.animations", json!({"value": "sometimes"})).is_err());
+        assert_eq!(a.ui.animations, Animations::Off, "a rejected value keeps the setting");
+        let saved = serde_json::to_string(&a.prefs()).unwrap();
+        assert!(saved.contains(r#""animations":"off""#), "{saved}");
+        let mut b = app();
+        b.apply_prefs(serde_json::from_str(&saved).unwrap());
+        assert_eq!(b.ui.animations, Animations::Off);
+        assert!(!b.animations_on());
+        // Preferences from before the setting, or with a value it doesn't know, follow the system.
+        for raw in [r#"{"tab": "Insert"}"#, r#"{"animations": "wobbly", "tab": "Insert"}"#, r#"{"animations": 3, "tab": "Insert"}"#] {
+            let ui = UiState::from_json(raw.as_bytes()).unwrap();
+            assert_eq!((ui.animations, ui.tab.as_str()), (Animations::System, "Insert"), "{raw}");
+        }
+    }
+
+    /// With the system's animation effects off (what Windows reports with Settings › Accessibility ›
+    /// Visual effects › Animation effects off), a wheel notch scrolls the page its whole distance
+    /// in one frame and egui's own fades and scroll glides are off. A change of the system's
+    /// setting is followed from the next frame.
+    #[test]
+    fn wheel_notches_land_at_once_with_animation_effects_off() {
+        let ctx = egui::Context::default();
+        let system = std::rc::Rc::new(std::cell::Cell::new(Some(false)));
+        let mut a = app_with_system_animations(&system);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 600.0));
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        for _ in 0..3 {
+            frame(&mut a, Vec::new());
+        }
+        assert!(!a.animations_on());
+        assert_eq!(ctx.global_style().animation_time, 0.0, "no fades");
+        assert_eq!(ctx.global_style().scroll_animation, egui::style::ScrollAnimation::none(), "no glide to the caret");
+        let over_page = a.canvas.canvas_rect.unwrap().center();
+        frame(&mut a, vec![egui::Event::PointerMoved(over_page)]);
+        let notch_down = || egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, -1.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let notch = crate::scroll::notch_px(a.canvas.scale / crate::canvas::PX_PER_PT);
+        let at = a.canvas.scroll_offset.y;
+        frame(&mut a, vec![notch_down()]);
+        let landed = a.canvas.scroll_offset.y;
+        assert!((landed - at - notch).abs() < 0.5, "the whole notch ({notch}) lands in its frame: {}", landed - at);
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        assert_eq!(a.canvas.scroll_offset.y, landed, "nothing is left to ease in");
+        // Animation effects are switched back on in the system's settings: the next frame has it.
+        system.set(Some(true));
+        frame(&mut a, Vec::new());
+        assert!(a.animations_on());
+        assert_eq!(ctx.global_style().animation_time, egui::Style::default().animation_time);
+        assert_eq!(ctx.global_style().scroll_animation, egui::Style::default().scroll_animation);
+        frame(&mut a, vec![notch_down()]);
+        let first = a.canvas.scroll_offset.y - landed;
+        assert!(first > 0.0 && first < notch, "a notch eases in again: {first}");
+    }
+
+    /// With animation effects off a zoom step is finished in its own frame: Ctrl+wheel zooms the
+    /// notch's whole step at once, the page is already placed and drawn as it will stay, and the
+    /// status bar's zoom readout follows in the very next frame. Turns that arrive in small pieces
+    /// (a touchpad pinch on Windows) add up to a step first rather than each zooming a little.
+    #[test]
+    fn zoom_steps_land_finished_with_animation_effects_off() {
+        let ctx = egui::Context::default();
+        let system = std::rc::Rc::new(std::cell::Cell::new(Some(false)));
+        let mut a = app_with_system_animations(&system);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let mut t = 0.0;
+        // One frame; returns how soon it asked to be drawn again.
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            let out = ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            });
+            let again = out.viewport_output.values().map(|v| v.repaint_delay).min();
+            out.drop_without_applying_deltas();
+            again
+        };
+        for _ in 0..3 {
+            frame(&mut a, Vec::new());
+        }
+        let over_page = a.canvas.canvas_rect.unwrap().center();
+        frame(&mut a, vec![egui::Event::PointerMoved(over_page)]);
+        frame(&mut a, Vec::new());
+        let ctrl_wheel = |notches: f32| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, notches),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        let opts = egui::InputOptions::default();
+        let notch_zoom = (opts.scroll_zoom_speed * opts.line_scroll_speed).exp();
+        let before = a.canvas.scale;
+        frame(&mut a, vec![ctrl_wheel(1.0)]);
+        let (scale, pages) = (a.canvas.scale, a.canvas.page_rects.clone());
+        assert!((scale / before - notch_zoom).abs() < 1e-3, "the whole notch in its frame: {before} -> {scale}");
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+            assert_eq!(a.canvas.scale, scale, "nothing is left to ease in");
+            assert_eq!(a.canvas.page_rects, pages, "the page was already where and how it stays");
+        }
+        // Quarter notches: a step of about 10% with every second one, nothing in between.
+        frame(&mut a, vec![ctrl_wheel(-0.25)]);
+        assert_eq!(a.canvas.scale, scale, "a quarter notch isn't a step yet");
+        frame(&mut a, vec![ctrl_wheel(-0.25)]);
+        let stepped = a.canvas.scale;
+        assert!((stepped / scale - (-0.1_f32).exp()).abs() < 1e-3, "{scale} -> {stepped}");
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        assert_eq!(a.canvas.scale, stepped);
+        // Zoom Out (the status bar's minus, View › Zoom Out): the page changes in that frame, and
+        // the frame asks for another at once so the readout beside the slider isn't left behind.
+        assert_ne!(frame(&mut a, Vec::new()), Some(std::time::Duration::ZERO), "idle: nothing to redraw at once");
+        a.run("view.zoomOut", json!({})).unwrap();
+        assert_eq!(frame(&mut a, Vec::new()), Some(std::time::Duration::ZERO));
+        let (scale, pages) = (a.canvas.scale, a.canvas.page_rects.clone());
+        assert!(scale < stepped);
+        frame(&mut a, Vec::new());
+        assert_eq!((a.canvas.scale, &a.canvas.page_rects), (scale, &pages));
+    }
+
+    /// Issue #688: dragging a selection past the viewport's bottom edge scrolls on, and the
+    /// selection keeps growing as the content moves under the stationary pointer.
+    #[test]
+    fn dragging_a_selection_past_the_viewport_edge_auto_scrolls() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        // A few pages of text, so there is content below the fold.
+        a.run("text.insert", json!({"text": "lorem ipsum dolor sit amet consectetur ".repeat(1200)})).unwrap();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 600.0));
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        for _ in 0..3 {
+            frame(&mut a, Vec::new());
+        }
+        let (Some(vp), Some(page)) = (a.canvas.viewport, a.canvas.page_rects.first()) else { panic!("the canvas laid out") };
+        let start = page.left_top() + egui::vec2(120.0, 150.0);
+        frame(&mut a, vec![egui::Event::PointerMoved(start)]);
+        frame(
+            &mut a,
+            vec![egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }],
+        );
+        assert!(a.canvas.drag_selecting(), "the press started a drag-select");
+        let base = a.session.sel.focus.clone();
+        // Hold the pointer just past the viewport's bottom edge and let the frames run.
+        let below = egui::pos2(vp.center().x, vp.max.y + 40.0);
+        for _ in 0..30 {
+            frame(&mut a, vec![egui::Event::PointerMoved(below)]);
+        }
+        assert!(a.canvas.scroll_offset.y > 0.0, "the view scrolled toward later content");
+        assert!(a.session.sel.focus > base, "the selection followed the content");
+        // The pointer never moves; the content keeps scrolling under it, so the selection must
+        // keep growing.
+        let grown = a.session.sel.focus.clone();
+        for _ in 0..15 {
+            frame(&mut a, vec![egui::Event::PointerMoved(below)]);
+        }
+        assert!(a.session.sel.focus > grown, "the selection keeps growing under a stationary pointer");
+        frame(
+            &mut a,
+            vec![egui::Event::PointerButton { pos: below, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }],
+        );
+        assert!(!a.canvas.drag_selecting());
+        assert!(!a.session.sel.is_collapsed(), "the drag left a selection");
+    }
+
+    /// Issue #1388: the mouse wheel did nothing while a selection was being dragged, so a passage
+    /// longer than the screen couldn't be selected in one go.
+    #[test]
+    fn wheel_scrolls_the_view_while_drag_selecting() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        a.run("text.insert", json!({"text": "lorem ipsum dolor sit amet consectetur ".repeat(1200)})).unwrap();
+        // Start at the top: typing left the caret (and the view) at the end.
+        a.run("caret.docStart", json!({})).unwrap();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 600.0));
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        for _ in 0..3 {
+            frame(&mut a, Vec::new());
+        }
+        let (Some(vp), Some(page)) = (a.canvas.viewport, a.canvas.page_rects.first()) else { panic!("the canvas laid out") };
+        let start = page.left_top() + egui::vec2(120.0, 150.0);
+        frame(&mut a, vec![egui::Event::PointerMoved(start)]);
+        frame(
+            &mut a,
+            vec![egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }],
+        );
+        // Drag to the middle of the view, well away from the edges that auto-scroll.
+        let mid = vp.center();
+        for _ in 0..5 {
+            frame(&mut a, vec![egui::Event::PointerMoved(mid)]);
+        }
+        assert!(a.canvas.drag_selecting(), "the press started a drag-select");
+        assert_eq!(a.canvas.scroll_offset.y, 0.0, "nothing scrolled before the wheel");
+        let base = a.session.sel.focus.clone();
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, -3.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut a, vec![egui::Event::PointerMoved(mid), wheel]);
+        for _ in 0..30 {
+            frame(&mut a, vec![egui::Event::PointerMoved(mid)]);
+        }
+        assert!(a.canvas.scroll_offset.y > 0.0, "the wheel scrolled the view during the drag");
+        assert!(a.session.sel.focus > base, "the selection followed the content under the pointer");
+        frame(
+            &mut a,
+            vec![egui::Event::PointerButton { pos: mid, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }],
+        );
+        assert!(!a.session.sel.is_collapsed(), "the drag left a selection");
+    }
+
+    /// #1013: a press inside the selected comment's balloon (to move the caret in its text) left
+    /// the balloon, because the canvas under it also "contained" the pointer.
+    #[test]
+    fn a_press_inside_the_selected_comment_keeps_it_selected() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        a.run("text.insert", json!({"text": "Some text to comment on. ".repeat(40)})).unwrap();
+        a.run("select.word", json!({})).unwrap();
+        a.run("review.newComment", json!({"text": "A comment with a few words in it"})).unwrap();
+        a.session.view.comments_pane = false;
+        // Wide enough for both side panels, the page and its comment margin.
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1700.0, 700.0));
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        let btn = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        let (id, card) = *a.canvas.balloon_rects.first().expect("the comment has a balloon");
+        frame(&mut a, vec![egui::Event::PointerMoved(card.center())]);
+        frame(&mut a, vec![btn(card.center(), true)]);
+        frame(&mut a, vec![btn(card.center(), false)]);
+        for _ in 0..5 {
+            frame(&mut a, Vec::new());
+        }
+        assert_eq!(a.canvas.balloon, Some(id), "a click on the balloon selects it");
+        let (_, card) = *a.canvas.balloon_rects.iter().find(|(i, _)| *i == id).unwrap();
+        let (focus, scroll) = (a.session.sel.clone(), a.canvas.scroll_offset);
+        // Press, drag a little and release inside the comment's text.
+        let (from, to) = (card.left_top() + egui::vec2(30.0, 30.0), card.left_top() + egui::vec2(80.0, 30.0));
+        frame(&mut a, vec![egui::Event::PointerMoved(from)]);
+        frame(&mut a, vec![btn(from, true)]);
+        assert_eq!(a.canvas.balloon, Some(id), "the press stays in the balloon");
+        for _ in 0..3 {
+            frame(&mut a, vec![egui::Event::PointerMoved(to)]);
+        }
+        assert!(!a.canvas.drag_selecting(), "the press didn't start a drag in the document");
+        frame(&mut a, vec![btn(to, false)]);
+        assert_eq!(a.canvas.balloon, Some(id), "still selected after the release");
+        assert_eq!(a.session.sel, focus, "the document's caret didn't move");
+        assert_eq!(a.canvas.scroll_offset, scroll);
+        // A press on the page itself still leaves the balloon.
+        let page = a.canvas.page_rects.first().copied().unwrap();
+        let body = page.left_top() + egui::vec2(120.0, 160.0);
+        frame(&mut a, vec![egui::Event::PointerMoved(body)]);
+        frame(&mut a, vec![btn(body, true)]);
+        frame(&mut a, vec![btn(body, false)]);
+        assert_eq!(a.canvas.balloon, None, "a click on the page leaves the balloon");
+    }
+
+    /// Owner, 2026-11-24: in a window too narrow for the page and the comment column (1400 pt,
+    /// both side panels, 100%), comments show as markers at the page's edge; a click on one opens
+    /// its card. A window with room keeps the column.
+    #[test]
+    fn a_narrow_window_shows_comment_markers_that_open_their_card() {
+        for (width, narrow) in [(1400.0_f32, true), (1900.0, false)] {
+            let ctx = egui::Context::default();
+            let mut a = app();
+            a.run("text.insert", json!({"text": "one two three. ".repeat(20)})).unwrap();
+            a.run("select.text", json!({"text": "two"})).unwrap();
+            a.run("review.newComment", json!({"text": "First"})).unwrap();
+            a.run("select.text", json!({"text": "three"})).unwrap();
+            a.run("review.newComment", json!({"text": "Second"})).unwrap();
+            a.session.view.comments_pane = false;
+            crate::panes::set_left_shown(&mut a, &ctx, true);
+            a.run("caret.docEnd", json!({})).unwrap();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0));
+            let mut t = 0.0;
+            let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+                t += 1.0 / 60.0;
+                let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    a.logic(ui.ctx());
+                    a.ui(ui);
+                })
+                .drop_without_applying_deltas();
+            };
+            for _ in 0..30 {
+                frame(&mut a, Vec::new());
+            }
+            assert!(a.session.view.nav_pane && !panes::right_collapsed(&ctx), "width {width}: both side panels");
+            if !narrow {
+                assert!(a.canvas.comment_markers.is_empty(), "width {width}: room for the column");
+                assert_eq!(a.canvas.balloon_rects.len(), 2, "width {width}: both balloons in the column");
+                continue;
+            }
+            assert_eq!(canvas::markup_width(&a), 0.0, "no column");
+            assert_eq!(a.canvas.comment_markers.len(), 2, "a marker for each comment");
+            assert!(a.canvas.balloon_rects.is_empty(), "no card until one is picked");
+            let view = a.canvas.canvas_rect.unwrap();
+            let (id, mark) = a.canvas.comment_markers[1];
+            assert!(view.contains_rect(mark), "the marker is in sight: {mark:?} in {view:?}");
+            let btn = |pressed| egui::Event::PointerButton {
+                pos: mark.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(&mut a, vec![egui::Event::PointerMoved(mark.center())]);
+            frame(&mut a, vec![btn(true)]);
+            frame(&mut a, vec![btn(false)]);
+            for _ in 0..5 {
+                frame(&mut a, Vec::new());
+            }
+            assert_eq!(a.canvas.balloon, Some(id), "the click opens that comment");
+            assert_eq!(a.canvas.balloon_rects.len(), 1, "as one card");
+            assert!(view.intersects(a.canvas.balloon_rects[0].1), "in sight");
+        }
+    }
+
+    /// #1055: with "only for the selected text" the margin column is gone and just the comment
+    /// under the caret floats, beside the page in a wide window and over its edge in a narrow one.
+    #[test]
+    fn selected_comment_floats_and_keeps_its_clicks() {
+        // 2000 pt has room beside the page with both side panels open; 1000 pt doesn't.
+        for width in [2000.0_f32, 1000.0] {
+            let ctx = egui::Context::default();
+            let mut a = app();
+            a.run("text.insert", json!({"text": "one two three. ".repeat(60)})).unwrap();
+            a.run("select.text", json!({"text": "two"})).unwrap();
+            a.run("review.newComment", json!({"text": "A comment with a few words in it"})).unwrap();
+            a.session.view.comments_pane = false;
+            assert!(canvas::markup_width(&a) > 0.0, "the margin is the default, as in Word");
+            a.run("review.trackingOptions", json!({"commentDisplay": "selected"})).unwrap();
+            assert_eq!(canvas::markup_width(&a), 0.0, "no margin column any more");
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.0));
+            let mut t = 0.0;
+            let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+                t += 1.0 / 60.0;
+                let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+                ctx.run_ui(input, |ui| {
+                    a.logic(ui.ctx());
+                    a.ui(ui);
+                })
+                .drop_without_applying_deltas();
+            };
+            let btn = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            for _ in 0..30 {
+                frame(&mut a, Vec::new());
+            }
+            // The caret is in the text after the first comment: not inside its range.
+            a.run("caret.docStart", json!({})).unwrap();
+            for _ in 0..5 {
+                frame(&mut a, Vec::new());
+            }
+            assert!(a.canvas.balloon_rects.is_empty(), "width {width}: no comment under the caret, no card");
+            // Inside the commented word.
+            a.run("select.text", json!({"text": "two"})).unwrap();
+            a.run("caret.left", json!({})).unwrap();
+            for _ in 0..5 {
+                frame(&mut a, Vec::new());
+            }
+            assert_eq!(a.canvas.balloon_rects.len(), 1, "width {width}: the comment under the caret shows");
+            let (id, card) = a.canvas.balloon_rects[0];
+            let page = a.canvas.page_rects.first().copied().unwrap();
+            assert_eq!(
+                card.left() < page.right(),
+                width < 1100.0,
+                "width {width}: beside the page when the window has room, else over its edge: {card:?} {page:?}"
+            );
+            if width < 1100.0 {
+                let line = a.session.layout().caret_on(&a.session.sel.focus, a.session.page_hint).expect("caret laid out");
+                let bottom = page.min.y + (line.top + line.height) * canvas::PX_PER_PT;
+                assert!(card.top() >= bottom, "width {width}: over the page the card sits under the commented line: {card:?} vs {bottom}");
+            }
+            // The #1013 flow on the floating card: click, press inside, drag, release.
+            let (caret, scroll) = (a.session.sel.clone(), a.canvas.scroll_offset);
+            frame(&mut a, vec![egui::Event::PointerMoved(card.center())]);
+            frame(&mut a, vec![btn(card.center(), true)]);
+            frame(&mut a, vec![btn(card.center(), false)]);
+            for _ in 0..5 {
+                frame(&mut a, Vec::new());
+            }
+            assert_eq!(a.canvas.balloon, Some(id), "width {width}: a click on the card selects it");
+            assert_eq!(a.session.sel.focus.path, caret.focus.path, "width {width}: the document's caret stays in its paragraph");
+            let (_, card) = *a.canvas.balloon_rects.iter().find(|(i, _)| *i == id).unwrap();
+            let (from, to) = (card.left_top() + egui::vec2(30.0, 30.0), card.left_top() + egui::vec2(80.0, 30.0));
+            let caret = a.session.sel.clone();
+            frame(&mut a, vec![egui::Event::PointerMoved(from)]);
+            frame(&mut a, vec![btn(from, true)]);
+            for _ in 0..3 {
+                frame(&mut a, vec![egui::Event::PointerMoved(to)]);
+            }
+            assert!(!a.canvas.drag_selecting(), "width {width}: the press didn't start a drag in the document");
+            frame(&mut a, vec![btn(to, false)]);
+            assert_eq!(a.canvas.balloon, Some(id), "width {width}: still selected");
+            assert_eq!(a.session.sel, caret, "width {width}: the document's caret didn't move");
+            assert_eq!(a.canvas.scroll_offset, scroll, "width {width}: nothing scrolled");
+            // A click on the page text leaves the card, and the comment goes away with the caret.
+            let body = egui::pos2(page.left() + 120.0, page.top() + 40.0 + 150.0);
+            frame(&mut a, vec![egui::Event::PointerMoved(body)]);
+            frame(&mut a, vec![btn(body, true)]);
+            frame(&mut a, vec![btn(body, false)]);
+            for _ in 0..5 {
+                frame(&mut a, Vec::new());
+            }
+            assert_eq!(a.canvas.balloon, None, "width {width}: a click on the page leaves the card");
+        }
+    }
+
+    /// #1019: a double-click in the header area returned before the release ended the drag, so
+    /// a later press held on the ribbon edge-scrolled the document up.
+    #[test]
+    fn a_press_on_the_ribbon_after_a_header_double_click_does_not_scroll() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        a.run("insert.editHeader", json!({})).unwrap();
+        a.run("text.insert", json!({"text": "Header"})).unwrap();
+        a.run("insert.closeHeader", json!({})).unwrap();
+        a.run("text.insert", json!({"text": "lorem ipsum dolor sit amet consectetur ".repeat(1200)})).unwrap();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 600.0));
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        let btn = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        a.run("caret.docStart", json!({})).unwrap();
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        let (Some(vp), Some(page)) = (a.canvas.viewport, a.canvas.page_rects.first().copied()) else { panic!("the canvas laid out") };
+        let header = egui::pos2(page.left() + 150.0, page.top() + 70.0);
+        assert!(vp.contains(header));
+        frame(&mut a, vec![egui::Event::PointerMoved(header)]);
+        for _ in 0..2 {
+            frame(&mut a, vec![btn(header, true)]);
+            frame(&mut a, vec![btn(header, false)]);
+        }
+        frame(&mut a, Vec::new());
+        assert!(!a.canvas.drag_selecting(), "the double-click's release ended the drag");
+        a.run("insert.closeHeader", json!({})).unwrap();
+        a.run("caret.docEnd", json!({})).unwrap();
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        let ribbon = egui::pos2(vp.center().x, vp.min.y - 40.0);
+        let before = a.canvas.scroll_offset;
+        frame(&mut a, vec![egui::Event::PointerMoved(ribbon), btn(ribbon, true)]);
+        for _ in 0..30 {
+            frame(&mut a, vec![egui::Event::PointerMoved(ribbon)]);
+        }
+        assert_eq!(a.canvas.scroll_offset, before, "holding a press on the ribbon leaves the document where it is");
+        frame(&mut a, vec![btn(ribbon, false)]);
+    }
+
+    /// #3331: Esc out of a header on a later page scrolled back to page 1.
+    #[test]
+    fn escape_from_the_header_stays_on_the_page() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        a.run("text.insert", json!({"text": "lorem ipsum dolor sit amet consectetur ".repeat(1200)})).unwrap();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 600.0));
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { events, time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        let before = (a.session.sel.clone(), a.canvas.scroll_offset);
+        assert!(before.1.y > 1000.0, "the caret's last page is in view");
+        a.run("insert.editHeader", json!({})).unwrap();
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        frame(&mut a, vec![esc]);
+        for _ in 0..30 {
+            frame(&mut a, Vec::new());
+        }
+        assert_eq!(a.session.sel, before.0, "Esc left the header for where the caret was");
+        assert_eq!(a.canvas.scroll_offset, before.1, "the view stays on that page");
+    }
+
+    /// The control channel's `ui.wheel` scrolls the canvas like a mouse wheel over it.
+    #[test]
+    fn control_wheel_scrolls_the_canvas() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        for _ in 0..3 {
+            a.run("insert.pageBreak", json!({})).unwrap();
+        }
+        a.run("caret.docStart", json!({})).unwrap();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp| {
+            t += 1.0 / 60.0;
+            let mut input = egui::RawInput { time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            a.raw_input_hook(&mut input);
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        for _ in 0..3 {
+            frame(&mut a);
+        }
+        let top = a.canvas.page_rects[0].top();
+        let at = a.canvas.canvas_rect.unwrap().center();
+        let (req, _reply) = ControlRequest::new("ui.wheel", json!({"x": at.x, "y": at.y, "dy": -400.0}));
+        control::handle(&mut a, &ctx, &req);
+        for _ in 0..30 {
+            frame(&mut a);
+        }
+        let moved = top - a.canvas.page_rects[0].top();
+        assert!(moved > 100.0, "the first page moved up by {moved}");
+        let (req, _reply) = ControlRequest::new("ui.wheel", json!({"x": at.x}));
+        let control::Outcome::Done(v) = control::handle(&mut a, &ctx, &req) else { panic!("ui.wheel replies at once") };
+        assert_eq!(v["ok"], false, "y is required: {v}");
+    }
+
+    /// Issue #123: zoomed out, pages sit side by side, and clicks map to the page under the pointer.
+    #[test]
+    fn zoomed_out_pages_sit_side_by_side_and_clicks_land_on_them() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        for _ in 0..3 {
+            a.run("insert.pageBreak", json!({})).unwrap();
+        }
+        a.run("text.insert", json!({"text": "Last page"})).unwrap();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        // Navigation hidden: the document column these zoom and scroll checks were written for.
+        crate::panes::set_left_shown(&mut a, &ctx, false);
+        // The page area at the full window width: both side panels hidden.
+        crate::panes::set_right_collapsed(&ctx, true);
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        for _ in 0..3 {
+            frame(&mut a);
+        }
+        let rects = a.canvas.page_rects.clone();
+        assert_eq!(rects.len(), 4);
+        assert!(rects[1].top() > rects[0].bottom(), "100%: one page per row");
+        a.run("view.zoom", json!({"value": 30})).unwrap();
+        for _ in 0..3 {
+            frame(&mut a);
+        }
+        let rects = a.canvas.page_rects.clone();
+        assert_eq!(a.canvas.cols, 4, "30%: all four pages fit across: {rects:?}");
+        assert!((rects[3].top() - rects[0].top()).abs() < 1.0 && rects[3].left() > rects[2].right(), "{rects:?}");
+        // A click inside the last page's text puts the caret on that page.
+        let p = canvas::page_to_screen(&mut a, 3, 100.0, 80.0).unwrap();
+        assert!(rects[3].contains(p), "{p:?} in {:?}", rects[3]);
+        let pos = canvas::pos_from_screen(&mut a, p).unwrap();
+        let caret = a.session.layout().caret_on(&pos, 3).unwrap();
+        assert_eq!(caret.page, 3);
+    }
+
+    /// Issue #768: after One Page, zooming out (Zoom Out, the Zoom box, Ctrl + wheel) keeps one page per row.
+    #[test]
+    fn zoom_after_one_page_keeps_one_page_per_row() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        for _ in 0..3 {
+            a.run("insert.pageBreak", json!({})).unwrap();
+        }
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        // Navigation hidden: the document column these zoom and scroll checks were written for.
+        crate::panes::set_left_shown(&mut a, &ctx, false);
+        // The page area at the full window width: both side panels hidden.
+        crate::panes::set_right_collapsed(&ctx, true);
+        let mut t = 0.0;
+        let mut frame = |a: &mut WordApp| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput { time: Some(t), screen_rect: Some(screen), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                a.logic(ui.ctx());
+                a.ui(ui);
+            })
+            .drop_without_applying_deltas();
+        };
+        a.run("view.onePage", json!({})).unwrap();
+        for _ in 0..3 {
+            frame(&mut a);
+        }
+        assert_eq!(a.canvas.cols, 1);
+        a.run("view.zoom", json!({"value": 30})).unwrap();
+        for _ in 0..3 {
+            frame(&mut a);
+        }
+        assert_eq!(a.canvas.cols, 1, "30% after One Page: still one page per row");
+        a.run("view.multiplePages", json!({})).unwrap();
+        a.run("view.zoom", json!({"value": 30})).unwrap();
+        for _ in 0..3 {
+            frame(&mut a);
+        }
+        assert_eq!(a.canvas.cols, 4, "30% after Multiple Pages: all four pages fit across");
+    }
+
+    #[test]
+    fn user_name_survives_restart() {
+        let mut first = app();
+        first.run("file.setAuthor", json!({"name": "Ada Lovelace"})).unwrap();
+        let saved = serde_json::to_vec(&first.prefs()).unwrap();
+
+        let mut second = app();
+        second.apply_prefs(serde_json::from_slice(&saved).unwrap());
+        assert_eq!(second.session.author, "Ada Lovelace");
+
+        // A later rename is what gets saved next, not the name loaded at startup.
+        second.run("file.setAuthor", json!({"name": "Grace Hopper"})).unwrap();
+        assert_eq!(second.prefs().author, "Grace Hopper");
+    }
+
+    const UNSAVED: &str = "My unsaved novel chapter";
+
+    /// An app whose new document has unsaved typing.
+    fn typed() -> WordApp {
+        let mut a = app();
+        a.run("text.insert", json!({"text": UNSAVED})).unwrap();
+        assert!(a.session.dirty);
+        a
+    }
+
+    fn body_text(a: &WordApp) -> String {
+        a.session.doc.plain_text(wordcraft_doc::StoryRef::Body)
+    }
+
+    /// The reason the Save Changes prompt shows (a failed save), if that prompt is open.
+    fn prompt_message(a: &WordApp) -> Option<String> {
+        match &a.dialog {
+            Some(dialogs::Dialog::SaveChanges { message, .. }) => Some(message.clone()),
+            _ => None,
+        }
+    }
+
+    fn prompt(a: &WordApp) -> Option<&'static str> {
+        a.dialog.as_ref().map(|d| d.name())
+    }
+
+    /// Cut and Copy reach the system clipboard however they are run — the ribbon, a context menu,
+    /// the native menu or Cmd+C/X — not only the key event, which used to be the sole writer.
+    #[test]
+    fn cut_and_copy_reach_the_system_clipboard() {
+        let copied = |ctx: &egui::Context| -> Vec<String> {
+            ctx.output(|o| {
+                o.commands
+                    .iter()
+                    .filter_map(|c| match c {
+                        egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+        };
+        let ctx = egui::Context::default();
+        let mut a = typed();
+        a.ctx = Some(ctx.clone());
+        a.run("select.all", json!({})).unwrap();
+        let text = a.session.selected_text();
+        assert!(!text.is_empty());
+        a.run("edit.cut", json!({})).unwrap();
+        assert!(body_text(&a).is_empty(), "cut deleted the selection");
+        assert!(copied(&ctx).contains(&text), "cut put {text:?} on the clipboard: {:?}", copied(&ctx));
+
+        a.run("edit.undo", json!({})).unwrap();
+        a.run("select.all", json!({})).unwrap();
+        a.run("edit.copy", json!({})).unwrap();
+        assert_eq!(body_text(&a), text, "copy kept the text");
+        assert!(copied(&ctx).contains(&text), "copy put {text:?} on the clipboard: {:?}", copied(&ctx));
+    }
+
+    /// #1265: every user entry point publishes Cut to the one clipboard sink — the ribbon's button
+    /// and a real Cmd/Ctrl+X key event, not only the generic command dispatch the sink sits behind.
+    #[test]
+    fn every_cut_entry_point_publishes_to_the_clipboard() {
+        let copied = |ctx: &egui::Context| -> Vec<String> {
+            ctx.output(|o| {
+                o.commands
+                    .iter()
+                    .filter_map(|c| match c {
+                        egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+        };
+
+        // The ribbon's Cut button goes through `run_from_ribbon`, like every ribbon control.
+        let ctx = egui::Context::default();
+        let mut a = typed();
+        a.ctx = Some(ctx.clone());
+        a.run("select.all", json!({})).unwrap();
+        let text = a.session.selected_text();
+        crate::widgets::run_from_ribbon(&mut a, "edit.cut", json!({}));
+        assert!(body_text(&a).is_empty(), "ribbon Cut deleted the selection");
+        assert!(copied(&ctx).contains(&text), "ribbon Cut published {text:?}: {:?}", copied(&ctx));
+
+        // A real Cut key event through the app's key handling.
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            typed(),
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        h.state_mut().canvas.focused = true;
+        h.state_mut().run("select.all", json!({})).unwrap();
+        h.step();
+        h.event(egui::Event::Cut);
+        h.step();
+        let via_key: Vec<String> = h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(via_key.iter().any(|t| t.contains("My unsaved novel")), "key event Cut: {via_key:?} body={:?}", body_text(h.state()));
+    }
+
+    /// A fresh scratch folder for one test.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("wordcraft-ui-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A .docx on disk that the app didn't write.
+    fn docx_on_disk(dir: &std::path::Path, text: &str) -> std::path::PathBuf {
+        let path = dir.join("contract.docx");
+        let mut s = Session::new(wordcraft_doc::Document::from_text(text));
+        s.run("file.save", &json!({"path": path.to_string_lossy()})).unwrap();
+        path
+    }
+
+    /// Surfaces finding 1: Mod+N (and the File › New tiles) replaced unsaved work without asking.
+    #[test]
+    fn new_asks_before_discarding_unsaved_work() {
+        let mut a = typed();
+        a.run("file.new", json!({})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        assert!(body_text(&a).contains(UNSAVED), "the document is untouched while the prompt is up");
+        assert!(a.session.dirty);
+
+        // Cancel: nothing happens.
+        a.run("ui.saveChanges", json!({"answer": "cancel"})).unwrap();
+        assert_eq!(prompt(&a), None);
+        assert!(body_text(&a).contains(UNSAVED));
+
+        // Don't Save: the new document replaces it.
+        a.run("file.new", json!({"template": "letter"})).unwrap();
+        a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
+        assert_eq!(prompt(&a), None);
+        assert!(!body_text(&a).contains(UNSAVED));
+        assert!(!a.session.dirty);
+        assert!(!body_text(&a).trim().is_empty(), "the template the user picked was used");
+    }
+
+    #[test]
+    fn a_clean_document_is_replaced_without_asking() {
+        let mut a = app();
+        a.run("file.new", json!({"template": "letter"})).unwrap();
+        assert_eq!(prompt(&a), None);
+        assert!(!body_text(&a).trim().is_empty());
+    }
+
+    /// #55: a password-protected document asks for its password (after Save Changes) instead of
+    /// opening blank; scripts get the error instead of a dialog; Encrypt with Password asks for one.
+    #[test]
+    fn password_protected_documents_ask_for_the_password() {
+        let dir = scratch("password");
+        let path = dir.join("locked.docx");
+        let mut s = Session::new(wordcraft_doc::Document::from_text("Locked away"));
+        s.run("file.save", &json!({"path": path.to_string_lossy(), "password": "sesame"})).unwrap();
+
+        let mut a = typed();
+        assert!(a.execute("file.open", json!({"path": path.to_string_lossy()})).is_err(), "a script gets the error");
+        assert_eq!(prompt(&a), None);
+        a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
+        assert_eq!(prompt(&a), Some("password"));
+        assert!(body_text(&a).contains(UNSAVED), "nothing is replaced until the password fits");
+        let state = serde_json::to_string(&a.dialog).unwrap();
+        assert!(state.contains("locked.docx") && !state.contains("sesame"));
+
+        let mut b = app();
+        b.run("file.encrypt", json!({})).unwrap();
+        assert_eq!(prompt(&b), Some("encryptPassword"));
+        b.dialog = None;
+        b.run("file.encrypt", json!({"password": null})).unwrap();
+        assert_eq!(prompt(&b), None, "null removes the password without asking");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Open (after the file is picked), recent files and dropped files all go through `file.open`.
+    #[test]
+    fn open_asks_before_discarding_unsaved_work() {
+        let dir = scratch("open");
+        let path = docx_on_disk(&dir, "Signed contract");
+        let mut a = typed();
+        a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        assert!(body_text(&a).contains(UNSAVED));
+        assert_eq!(a.session.path, None);
+
+        a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
+        assert!(body_text(&a).contains("Signed contract"));
+        assert_eq!(a.session.path.as_deref(), Some(path.as_path()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With a `new_window` service (the desktop app), Open and New go to a window of their own
+    /// once this one holds a document; the untouched blank document is replaced instead, and a
+    /// template or the file already open here stays in this window.
+    #[test]
+    fn open_and_new_use_a_new_window_once_this_one_has_a_document() {
+        let dir = scratch("windows");
+        let path = docx_on_disk(&dir, "Second document");
+        let spawned = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Option<String>>::new()));
+        let with_windows = |a: &mut WordApp| {
+            let log = spawned.clone();
+            a.services.new_window = Some(Box::new(move |p: Option<&str>| {
+                log.borrow_mut().push(p.map(str::to_string));
+                Ok(())
+            }));
+        };
+        let mut blank = app();
+        with_windows(&mut blank);
+        blank.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        assert!(body_text(&blank).contains("Second document"), "the untouched blank document is replaced");
+        assert!(spawned.borrow().is_empty());
+        let mut a = typed();
+        with_windows(&mut a);
+        let r = a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        assert_eq!(r, json!({"newWindow": path.to_string_lossy()}));
+        assert_eq!(prompt(&a), None, "nothing to save: this window keeps its document");
+        assert!(body_text(&a).contains(UNSAVED));
+        a.run("file.new", json!({})).unwrap();
+        assert_eq!(*spawned.borrow(), vec![Some(path.to_string_lossy().to_string()), None]);
+        a.run("file.new", json!({"template": "letter"})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"), "a template still replaces this window's document");
+        assert_eq!(spawned.borrow().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mod+O without a path only shows the file picker, so it doesn't ask yet.
+    #[test]
+    fn open_without_a_path_only_shows_the_picker() {
+        let mut a = typed();
+        a.run("file.open", json!({})).unwrap();
+        assert_eq!(prompt(&a), None);
+        assert!(body_text(&a).contains(UNSAVED));
+    }
+
+    /// Mod+W ran `file.close`, which quit at once.
+    #[test]
+    fn close_asks_before_quitting() {
+        let mut a = typed();
+        a.run("file.close", json!({})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        assert!(!a.quit_requested);
+        a.run("ui.saveChanges", json!({"answer": "cancel"})).unwrap();
+        assert!(!a.quit_requested);
+
+        a.run("file.close", json!({})).unwrap();
+        a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
+        assert!(a.quit_requested);
+
+        // A clean document closes straight away.
+        let mut clean = app();
+        clean.run("file.close", json!({})).unwrap();
+        assert_eq!(prompt(&clean), None);
+        assert!(clean.quit_requested);
+    }
+
+    /// The window's close button quit at once; now it asks (the host cancels the close on false).
+    #[test]
+    fn window_close_asks_first() {
+        assert!(app().close_requested(), "a clean document closes");
+
+        let mut a = typed();
+        assert!(!a.close_requested());
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        a.run("ui.saveChanges", json!({"answer": "cancel"})).unwrap();
+        assert!(!a.close_requested(), "asked again on the next click");
+
+        a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
+        assert!(a.quit_requested);
+        assert!(a.close_requested(), "the close that follows goes ahead");
+        assert!(body_text(&a).contains(UNSAVED), "nothing was replaced on the way out");
+    }
+
+    /// #1445: the window's X on an edited document with a file → Save writes the file and lets
+    /// the window close.
+    #[test]
+    fn window_close_save_writes_the_file_and_quits() {
+        let dir = scratch("close-save");
+        let path = docx_on_disk(&dir, "Draft");
+        let mut a = app();
+        a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        a.run("text.insert", json!({"text": "Revised "})).unwrap();
+        assert!(!a.close_requested());
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+        let on_disk = wordcraft_engine::io::open_path(&path).unwrap().plain_text(wordcraft_doc::StoryRef::Body);
+        assert!(on_disk.contains("Revised Draft"), "the edit is on disk: {on_disk:?}");
+        assert!(a.quit_requested, "the app may close");
+        assert!(a.close_requested(), "the close that follows goes ahead");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1445: when Save in the close prompt can't write the file, the prompt's answer is an error
+    /// that says so plainly, the status bar shows it, and the document stays open, still edited.
+    #[test]
+    fn window_close_save_that_fails_says_so_and_keeps_the_document() {
+        let dir = scratch("close-save-fails");
+        let folder = dir.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = docx_on_disk(&folder, "Draft");
+        let mut a = app();
+        a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        a.run("text.insert", json!({"text": "Revised "})).unwrap();
+        // The document's folder is gone and a file has its name: nothing can be written there.
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, b"not a folder").unwrap();
+        assert!(!a.close_requested());
+        a.status_msg = None;
+        let err = a.run("ui.saveChanges", json!({"answer": "save"})).unwrap_err();
+        assert!(err.contains("Couldn't save contract.docx") && err.contains("still open"), "{err}");
+        assert!(a.status_msg.as_ref().is_some_and(|(m, _)| *m == err), "the status bar says why: {:?}", a.status_msg);
+        assert!(!a.quit_requested, "nothing closes");
+        assert!(a.session.dirty && body_text(&a).contains("Revised Draft"), "nothing was discarded");
+        assert_eq!(a.session.path.as_deref(), Some(path.as_path()));
+        // The prompt comes back with the reason in it: Save again, Don't Save or Cancel.
+        assert_eq!(prompt(&a), Some("saveChanges"), "the prompt is open again");
+        assert_eq!(prompt_message(&a).as_deref(), Some(err.as_str()), "the prompt says why");
+        assert!(a.run("ui.saveChanges", json!({"answer": "save"})).is_err(), "Save again fails again");
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        a.run("ui.saveChanges", json!({"answer": "cancel"})).unwrap();
+        assert_eq!(prompt(&a), None);
+        assert!(!a.close_requested(), "the next close asks again");
+        assert_eq!(prompt_message(&a).as_deref(), Some(""), "a fresh prompt, no old reason");
+        a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
+        assert!(a.quit_requested, "Don't Save still closes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1445: a new document → close → Save → Save As to a place that can't be written: the
+    /// same plain error, the prompt back with the reason, nothing closed or discarded.
+    #[test]
+    fn window_close_save_as_that_fails_says_so_and_keeps_the_document() {
+        let dir = scratch("close-save-as-fails");
+        let blocker = dir.join("folder");
+        std::fs::write(&blocker, b"not a folder").unwrap();
+        let picked = blocker.join("novel.docx").to_string_lossy().to_string();
+        let mut a = typed();
+        a.services.pick_save = Some(Box::new(move |_| Some(picked.clone())));
+        assert!(!a.close_requested());
+        a.status_msg = None;
+        let err = a.run("ui.saveChanges", json!({"answer": "save"})).unwrap_err();
+        assert!(err.contains("Couldn't save") && err.contains("still open"), "{err}");
+        assert!(a.status_msg.as_ref().is_some_and(|(m, _)| *m == err), "the status bar says why: {:?}", a.status_msg);
+        assert!(!a.quit_requested, "nothing closes");
+        assert!(a.session.dirty && body_text(&a).contains(UNSAVED), "nothing was discarded");
+        assert_eq!(a.session.path, None);
+        assert_eq!(prompt(&a), Some("saveChanges"), "the prompt is open again");
+        assert_eq!(prompt_message(&a).as_deref(), Some(err.as_str()), "the prompt says why");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1445: the prompt that comes back after a failed save shows the reason on screen.
+    #[test]
+    fn save_prompt_shows_why_the_save_failed() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = typed();
+        a.run("file.close", json!({})).unwrap();
+        let reason = "Couldn't save Draft, so it is still open and nothing was lost: disk full";
+        if let Some(dialogs::Dialog::SaveChanges { message, .. }) = &mut a.dialog {
+            *message = reason.into();
+        }
+        let mut fonts = false;
+        let mut h = egui_kittest::Harness::builder().build_ui_state(
+            move |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                if fonts {
+                    dialogs::show(app, &ctx);
+                } else {
+                    theme::install_fonts_for(&ctx, false);
+                    fonts = true;
+                }
+            },
+            a,
+        );
+        for _ in 0..3 {
+            h.step();
+        }
+        assert!(h.query_by_label(reason).is_some(), "the reason is in the prompt");
+        assert!(h.query_by_label("Save").is_some(), "Save again is offered");
+    }
+
+    /// With the Thai interface the Save Changes prompt is all Thai: its question, warning and
+    /// buttons (they were English among Thai Save and Cancel).
+    #[test]
+    fn the_save_changes_prompt_is_in_thai() {
+        use egui_kittest::kittest::Queryable;
+        let dir = scratch("thai-prompt");
+        let path = docx_on_disk(&dir, "Draft");
+        let mut a = app();
+        a.run("ui.language", json!({"value": "th"})).unwrap();
+        a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        a.run("text.insert", json!({"text": "Revised "})).unwrap();
+        a.run("file.close", json!({})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        let mut fonts = false;
+        let mut h = egui_kittest::Harness::builder().build_ui_state(
+            move |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                i18n::set_current(i18n::Lang::from_pref(&app.ui.language));
+                if fonts {
+                    dialogs::show(app, &ctx);
+                } else {
+                    theme::install_fonts_for(&ctx, true);
+                    fonts = true;
+                }
+            },
+            a,
+        );
+        for _ in 0..3 {
+            h.step();
+        }
+        // The question and the warning are plain text, not labelled widgets: check what they say.
+        i18n::set_current(i18n::Lang::from_pref("th"));
+        let question = i18n::fmt(tl!("Do you want to save changes to {name}?"), &[("name", "Draft.docx")]);
+        assert_eq!(question, "ต้องการบันทึกการเปลี่ยนแปลงใน Draft.docx หรือไม่");
+        assert_eq!(tl!("Your changes will be lost if you don't save them."), "หากไม่บันทึก การเปลี่ยนแปลงจะหายไป");
+        for button in ["บันทึก", "ไม่บันทึก", "ยกเลิก"] {
+            assert!(h.query_by_label(button).is_some(), "{button}");
+        }
+        for english in ["Don't Save", "Save", "Cancel"] {
+            assert!(h.query_by_label(english).is_none(), "{english} is still English");
+        }
+    }
+
+    /// Enter activates the focused prompt button; it means Save only when no button has focus.
+    /// (Enter on a focused Cancel or Don't Save used to be overridden by a blanket Enter → Save.)
+    #[test]
+    fn enter_answers_with_the_focused_button() {
+        use egui_kittest::kittest::Queryable;
+        for (focus, quits, saves) in [(Some("Cancel"), false, false), (Some("Don't Save"), true, false), (None, true, true)] {
+            let dir = scratch(&format!("enter-{}", focus.map_or(0, str::len)));
+            let path = docx_on_disk(&dir, "Draft");
+            let before = std::fs::read(&path).unwrap();
+            let mut a = app();
+            a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+            a.run("text.insert", json!({"text": "Revised "})).unwrap();
+            a.run("file.close", json!({})).unwrap();
+            assert_eq!(prompt(&a), Some("saveChanges"));
+            // The dialog's theme fonts are installed on the first frame and usable from the next.
+            let mut fonts = false;
+            let mut h = egui_kittest::Harness::builder().build_ui_state(
+                move |ui, app: &mut WordApp| {
+                    let ctx = ui.ctx().clone();
+                    if fonts {
+                        dialogs::show(app, &ctx);
+                    } else {
+                        theme::install_fonts_for(&ctx, false);
+                        fonts = true;
+                    }
+                },
+                a,
+            );
+            for _ in 0..3 {
+                h.step();
+            }
+            if let Some(label) = focus {
+                h.get_by_label(label).focus();
+                h.step();
+                assert!(h.get_by_label(label).is_focused(), "{label} has focus");
+            }
+            h.key_press(egui::Key::Enter);
+            for _ in 0..3 {
+                h.step();
+            }
+            let a = h.state();
+            assert_eq!(prompt(a), None, "{focus:?}: answered");
+            assert_eq!(a.quit_requested, quits, "{focus:?}: quit");
+            assert_eq!(std::fs::read(&path).unwrap() != before, saves, "{focus:?}: file written");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// #861: the save prompt answers from the keyboard alone. Save has focus when it opens, and
+    /// Left/Right move the focus between Save, Don't Save and Cancel (stopping at the ends).
+    #[test]
+    fn arrow_keys_choose_the_save_prompt_answer() {
+        use egui_kittest::kittest::Queryable;
+        for (arrows, focused, quits, saves) in [
+            (vec![egui::Key::ArrowLeft], "Save", true, true),
+            (vec![egui::Key::ArrowRight], "Don't Save", true, false),
+            (vec![egui::Key::ArrowRight, egui::Key::ArrowRight, egui::Key::ArrowRight], "Cancel", false, false),
+            (vec![egui::Key::ArrowRight, egui::Key::ArrowRight, egui::Key::ArrowLeft], "Don't Save", true, false),
+        ] {
+            let dir = scratch(&format!("arrows-{}-{}", arrows.len(), focused.len()));
+            let path = docx_on_disk(&dir, "Draft");
+            let before = std::fs::read(&path).unwrap();
+            let mut a = app();
+            a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+            a.run("text.insert", json!({"text": "Revised "})).unwrap();
+            a.run("file.close", json!({})).unwrap();
+            assert_eq!(prompt(&a), Some("saveChanges"));
+            let mut fonts = false;
+            let mut h = egui_kittest::Harness::builder().build_ui_state(
+                move |ui, app: &mut WordApp| {
+                    let ctx = ui.ctx().clone();
+                    if fonts {
+                        dialogs::show(app, &ctx);
+                    } else {
+                        theme::install_fonts_for(&ctx, false);
+                        fonts = true;
+                    }
+                },
+                a,
+            );
+            for _ in 0..3 {
+                h.step();
+            }
+            assert!(h.get_by_label("Save").is_focused(), "Save has focus when the prompt opens");
+            for key in &arrows {
+                h.key_press(*key);
+                h.step();
+            }
+            assert!(h.get_by_label(focused).is_focused(), "{arrows:?}: {focused} has focus");
+            h.key_press(egui::Key::Enter);
+            for _ in 0..3 {
+                h.step();
+            }
+            let a = h.state();
+            assert_eq!(prompt(a), None, "{arrows:?}: answered");
+            assert_eq!(a.quit_requested, quits, "{arrows:?}: quit");
+            assert_eq!(std::fs::read(&path).unwrap() != before, saves, "{arrows:?}: file written");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// #1597: the prompt takes the keyboard from the page. The canvas, focused while typing, keeps
+    /// Tab and the arrows for itself; Save still has focus when the prompt opens over it, and the
+    /// arrows move between the prompt's buttons instead of the caret.
+    #[test]
+    fn save_prompt_takes_focus_from_the_page() {
+        use egui_kittest::kittest::Queryable;
+        let dir = scratch("prompt-over-page");
+        let path = docx_on_disk(&dir, "Draft");
+        let before = std::fs::read(&path).unwrap();
+        let mut a = app();
+        a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        a.run("text.insert", json!({"text": "Revised "})).unwrap();
+        a.canvas.want_focus = true;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        assert!(h.state().canvas.focused, "the page has keyboard focus");
+        h.state_mut().run("file.close", json!({})).unwrap();
+        for _ in 0..3 {
+            h.step();
+        }
+        assert_eq!(prompt(h.state()), Some("saveChanges"));
+        let focused = |h: &egui_kittest::Harness<WordApp>, label: &str| h.query_all_by_label(label).any(|n| n.is_focused());
+        assert!(focused(&h, "Save"), "Save has focus when the prompt opens");
+        let caret = h.state().session.sel.focus.clone();
+        h.key_press(egui::Key::ArrowRight);
+        h.step();
+        assert!(focused(&h, "Don't Save"), "the arrow moved to Don't Save");
+        assert_eq!(h.state().session.sel.focus, caret, "the caret stayed where it was");
+        h.key_press(egui::Key::Enter);
+        for _ in 0..3 {
+            h.step();
+        }
+        assert_eq!(prompt(h.state()), None, "answered");
+        assert!(h.state().quit_requested, "Don't Save closes");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "nothing was saved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `ui.print` hands the document's PDF to the host's print hook, and is an error (with
+    /// nothing printed) when the host has none.
+    #[test]
+    fn ui_print_needs_the_hosts_print_hook() {
+        let mut a = typed();
+        assert!(a.run("ui.print", json!({})).is_err(), "no print hook: an error");
+
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = got.clone();
+        a.services.print = Some(Box::new(move |bytes| {
+            seen.borrow_mut().push(bytes.to_vec());
+            Ok(())
+        }));
+        let r = a.run("ui.print", json!({})).unwrap();
+        assert_eq!(r["printing"], true);
+        assert_eq!(got.borrow().len(), 1, "printed once");
+        assert!(got.borrow().first().is_some_and(|b| b.starts_with(b"%PDF")), "the hook got a PDF");
+        assert!(a.session.dirty, "printing is not a save");
+
+        a.services.print = Some(Box::new(|_| Err("blocked by the browser".into())));
+        a.status_msg = None;
+        let e = a.run("ui.print", json!({})).unwrap_err();
+        assert!(e.contains("blocked by the browser"), "{e}");
+        assert!(a.status_msg.as_ref().is_some_and(|(m, _)| m.contains("blocked by the browser")), "the status bar says why");
+    }
+
+    /// Make WordCraft the default… (#295) goes through the host's hook and reports the outcome in
+    /// the status bar; without a hook (web, macOS) it's an error and nothing runs.
+    #[test]
+    fn make_default_app_needs_the_hosts_hook_and_reports_the_outcome() {
+        let mut a = app();
+        assert!(a.make_default_app().is_err(), "no hook: an error");
+
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = calls.clone();
+        a.services.make_default_app = Some(Box::new(move || {
+            seen.set(seen.get() + 1);
+            Ok(DefaultApp::MadeDefault)
+        }));
+        assert_eq!(a.make_default_app().unwrap()["default"], true);
+        assert_eq!(calls.get(), 1);
+        assert!(a.status_msg.as_ref().is_some_and(|(m, _)| m.contains("now the default")), "{:?}", a.status_msg);
+
+        a.services.make_default_app = Some(Box::new(|| Ok(DefaultApp::SettingsOpened)));
+        assert_eq!(a.make_default_app().unwrap()["settingsOpened"], true);
+        assert!(a.status_msg.as_ref().is_some_and(|(m, _)| m.contains("Default apps")), "{:?}", a.status_msg);
+
+        a.services.make_default_app = Some(Box::new(|| Err("xdg-mime isn't installed".into())));
+        let e = a.make_default_app().unwrap_err();
+        assert!(e.contains("xdg-mime isn't installed"), "{e}");
+        assert!(a.status_msg.as_ref().is_some_and(|(m, _)| m.contains("xdg-mime isn't installed")), "the status bar says why");
+        assert!(!a.session.dirty, "the document is untouched");
+    }
+
+    /// Changing the system's default apps needs the user's click: `ui.makeDefaultApp` through
+    /// `run` (what the control channel, MCP and macros use) is refused and never reaches the hook.
+    #[test]
+    fn programmatic_calls_cannot_change_the_default_apps() {
+        let mut a = app();
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = calls.clone();
+        a.services.make_default_app = Some(Box::new(move || {
+            seen.set(seen.get() + 1);
+            Ok(DefaultApp::MadeDefault)
+        }));
+        let e = a.run("ui.makeDefaultApp", json!({})).unwrap_err();
+        assert!(e.contains("click"), "{e}");
+        assert_eq!(calls.get(), 0, "the hook never ran");
+    }
+
+    /// The print settings reach the hook: bad ones print nothing, `copies` repeats the pages.
+    #[test]
+    fn ui_print_honours_the_print_settings() {
+        let mut a = typed();
+        let sizes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = sizes.clone();
+        a.services.print = Some(Box::new(move |bytes| {
+            seen.borrow_mut().push(bytes.len());
+            Ok(())
+        }));
+        assert!(a.run("ui.print", json!({"pages": "7-9"})).is_err(), "page 7 doesn't exist");
+        assert!(a.run("ui.print", json!({"range": "nope"})).is_err());
+        assert!(sizes.borrow().is_empty(), "nothing was sent");
+        a.run("ui.print", json!({"range": "current", "copies": 3})).unwrap();
+        assert_eq!(sizes.borrow().len(), 1);
+    }
+
+    /// The Print page shows the Print button only when the host can print, and the button
+    /// prints through `ui.print`.
+    #[test]
+    fn the_print_button_shows_only_with_a_print_hook() {
+        use egui_kittest::kittest::Queryable;
+        const BLURB: &str = "The printer and two-sided printing are chosen in the system print dialog.";
+        for hook in [false, true] {
+            let printed = std::rc::Rc::new(std::cell::Cell::new(0));
+            let mut a = app();
+            if hook {
+                let seen = printed.clone();
+                a.services.print = Some(Box::new(move |_| {
+                    seen.set(seen.get() + 1);
+                    Ok(())
+                }));
+            }
+            a.run("file.print", json!({})).unwrap();
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+                |ui, app: &mut WordApp| {
+                    let ctx = ui.ctx().clone();
+                    app.logic(&ctx);
+                    app.ui(ui);
+                },
+                a,
+            );
+            for _ in 0..4 {
+                h.step();
+            }
+            assert!(h.state().ui.backstage && h.state().ui.backstage_page == "print", "the Print page is open");
+            assert_eq!(h.query_by_label(BLURB).is_some(), hook, "hook {hook}: the Print button's blurb");
+            assert!(h.query_by_label("Go to Export").is_some(), "hook {hook}: the page rendered its link to Export");
+            if hook {
+                // The page's own Print button (the backstage list has a Print entry too): the last.
+                let buttons: Vec<_> = h.query_all(egui_kittest::kittest::By::new().role(egui::accesskit::Role::Button).label("Print")).collect();
+                buttons.last().expect("a Print button").click();
+                h.step();
+                h.step();
+                assert_eq!(printed.get(), 1, "the button printed");
+            }
+        }
+    }
+
+    /// #1156: the Print page's preview fills the pane beside the settings, zooms from its own
+    /// bar, scrolls both ways once the page outgrows the pane, and One Page fits it again.
+    #[test]
+    fn the_print_preview_fills_the_pane_zooms_and_scrolls_both_ways() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{By, Queryable};
+        let mut a = app();
+        a.run("file.print", json!({})).unwrap();
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        h.run_steps(4);
+        let page = |h: &egui_kittest::Harness<'_, WordApp>| h.get(By::new().role(Role::Image)).rect();
+        let fit = page(&h);
+        // The title bar (38 points) stays above File since the KrubOffice apps share one layout.
+        assert!(fit.height() > 610.0, "the page fills the pane's height: {fit:?}");
+        assert!(h.query(By::new().role(Role::Label).label("Page 1 of 1")).is_some(), "the page indicator stays");
+
+        for _ in 0..5 {
+            h.get_by_label("Zoom In").click();
+            h.run_steps(2);
+        }
+        let zoomed = page(&h);
+        assert!(zoomed.width() > fit.width() * 1.4 && zoomed.height() > 900.0, "zoomed in: {zoomed:?}");
+
+        h.input_mut().events.push(egui::Event::PointerMoved(zoomed.center()));
+        h.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(-120.0, -120.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(20);
+        let moved = page(&h);
+        assert!(moved.min.x < zoomed.min.x - 50.0, "scrolls sideways: {zoomed:?} -> {moved:?}");
+        assert!(moved.min.y < zoomed.min.y - 50.0, "scrolls down: {zoomed:?} -> {moved:?}");
+
+        h.get_by_label("One Page").click();
+        h.run_steps(4);
+        let again = page(&h);
+        assert!((again.height() - fit.height()).abs() < 1.0, "One Page fits the page again: {fit:?} vs {again:?}");
+    }
+
+    /// File › Options shows Make WordCraft the default… only when the host can do it (#295), and
+    /// the button runs the host's hook.
+    #[test]
+    fn the_default_app_button_shows_only_with_the_hosts_hook() {
+        use egui_kittest::kittest::Queryable;
+        const LABEL: &str = "Make KhianKrub the default for Word documents…";
+        for hook in [false, true] {
+            let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+            let mut a = app();
+            if hook {
+                let seen = calls.clone();
+                a.services.make_default_app = Some(Box::new(move || {
+                    seen.set(seen.get() + 1);
+                    Ok(DefaultApp::MadeDefault)
+                }));
+            }
+            a.run("ui.backstage", json!({"value": true, "page": "options"})).unwrap();
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+                |ui, app: &mut WordApp| {
+                    let ctx = ui.ctx().clone();
+                    app.logic(&ctx);
+                    app.ui(ui);
+                },
+                a,
+            );
+            h.run_steps(4);
+            assert!(h.query_by_label("Dark page (white text on black)").is_some(), "hook {hook}: the Options page rendered");
+            assert_eq!(h.query_by_label(LABEL).is_some(), hook, "hook {hook}: the button");
+            if hook {
+                h.get_by_label(LABEL).click();
+                h.run_steps(2);
+                assert_eq!(calls.get(), 1, "the button ran the hook");
+            }
+        }
+    }
+
+    /// A prompt about document A outlived an agent replacing A with B, and Don't Save then ran
+    /// the pending New against B, throwing away B's edits under a question naming A.
+    #[test]
+    fn a_prompt_is_dropped_when_its_document_is_replaced() {
+        let dir = scratch("stale");
+        let path = docx_on_disk(&dir, "Agent document");
+        let ctx = egui::Context::default();
+        let mut a = typed();
+        a.run("file.new", json!({})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        let asked = a.dialog.clone();
+        for command in [
+            json!({"command": "file.open", "params": {"path": path.to_string_lossy()}}),
+            json!({"command": "text.insert", "params": {"text": "Edited "}}),
+        ] {
+            let (req, _reply) = ControlRequest::new("engine.execute", command);
+            control::handle(&mut a, &ctx, &req);
+        }
+        assert_eq!(prompt(&a), None, "the question was about a document that is gone");
+
+        // An answer that arrives anyway (a click in that frame, an agent) doesn't touch B.
+        a.dialog = asked;
+        assert!(a.run("ui.saveChanges", json!({"answer": "dontSave"})).is_err());
+        assert!(body_text(&a).contains("Edited Agent document"));
+        assert_eq!(a.session.path.as_deref(), Some(path.as_path()));
+        assert!(a.session.dirty);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The web shell's leave-page guard learned about unsaved changes only after `logic`, but
+    /// typing lands in `ui`, so a tab closed right after the first keystroke left without asking.
+    #[test]
+    fn the_host_hears_about_edits_made_while_drawing() {
+        let reported = std::rc::Rc::new(std::cell::Cell::new(None));
+        let mut a = app();
+        let seen = reported.clone();
+        a.services.on_dirty = Some(Box::new(move |d| seen.set(Some(d))));
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        assert!(h.state().canvas.focused, "the page has keyboard focus");
+        assert_eq!(reported.get(), Some(false));
+        h.event(egui::Event::Text("x".into()));
+        h.step();
+        assert!(h.state().session.dirty, "the keystroke reached the document");
+        assert_eq!(reported.get(), Some(true), "the host was told before the frame ended");
+    }
+
+    #[test]
+    fn paragraph_alignment_keeps_the_canvas_focused_for_typing() {
+        use wordcraft_doc::Align;
+
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            typed(),
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+
+        for (label, alignment, text) in
+            [("Align Left", Align::Left, " left"), ("Center", Align::Center, " center"), ("Align Right", Align::Right, " right")]
+        {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, label).click();
+            h.step();
+
+            assert!(h.state().canvas.focused, "{label}: the canvas keeps keyboard focus");
+            let paragraph = h.state().session.doc.para_at(&h.state().session.sel.focus).expect("the caret remains in its paragraph");
+            assert_eq!(h.state().session.doc.styles.resolve_para(&paragraph.props).align, alignment);
+
+            h.event(egui::Event::Text(text.into()));
+            h.step();
+            assert!(body_text(h.state()).ends_with(text), "{label}: typing continues in the document");
+        }
+
+        // Every command button does the same, not only alignment: Bold, then type.
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Bold").click();
+        h.step();
+        assert!(h.state().canvas.focused, "Bold: the canvas keeps keyboard focus");
+        h.event(egui::Event::Text(" bold".into()));
+        h.step();
+        assert!(body_text(h.state()).ends_with(" bold"), "Bold: typing continues in the document");
+    }
+
+    /// Types `text` after a click on `what` and checks it reached the document (#1093).
+    fn type_after_click(h: &mut egui_kittest::Harness<'_, WordApp>, what: &str, text: &str) {
+        h.step();
+        h.step();
+        h.event(egui::Event::Text(text.into()));
+        h.step();
+        assert!(h.state().canvas.focused, "{what}: the page keeps keyboard focus");
+        assert!(body_text(h.state()).ends_with(text), "{what}: typing continues in the document");
+    }
+
+    /// #1093: clicks on ribbon and status-bar chrome that isn't a command button (gallery tiles,
+    /// tab names, empty ribbon space, View check boxes, the status bar's view buttons and
+    /// language menu) used to take keyboard focus from the page: the caret vanished and typing
+    /// went nowhere until the page was clicked again.
+    #[test]
+    fn clicks_on_ribbon_and_status_bar_chrome_keep_typing_in_the_document() {
+        use egui::accesskit::Role;
+
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            typed(),
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        assert!(h.state().canvas.focused, "the page starts with keyboard focus");
+
+        // A Styles gallery tile.
+        h.get_by_role_and_label(Role::Button, "Heading 1").click();
+        type_after_click(&mut h, "Heading 1 tile", " gallery");
+        let para = h.state().session.doc.para_at(&h.state().session.sel.focus).expect("caret paragraph");
+        assert_eq!(para.props.style.as_deref(), Some("Heading1"), "the tile applied its style");
+
+        // A ribbon tab name, then a View tab check box.
+        h.get_by_role_and_label(Role::Button, "View").click();
+        type_after_click(&mut h, "View tab", " tab");
+        assert_eq!(h.state().ui.tab, "View");
+        let ruler = h.state().session.view.ruler;
+        h.get_by_role_and_label(Role::CheckBox, "Ruler").click();
+        type_after_click(&mut h, "Ruler check box", " ruler");
+        assert_ne!(h.state().session.view.ruler, ruler, "the check box toggled the ruler");
+
+        // Empty space at the right end of the ribbon, under the tab strip.
+        let tab = h.get_by_role_and_label(Role::Button, "View").rect();
+        let blank = egui::pos2(1425.0, tab.max.y + 25.0);
+        for pressed in [true, false] {
+            h.hover_at(blank);
+            h.event(egui::Event::PointerButton { pos: blank, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        type_after_click(&mut h, "empty ribbon space", " blank");
+
+        // The status bar's view buttons.
+        // The View ribbon has a Web Layout button too; the status bar's is the lowest.
+        h.get_all_by_role_and_label(Role::Button, "Web Layout").max_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+        type_after_click(&mut h, "Web Layout", " web");
+        assert_eq!(h.state().session.view.mode, wordcraft_layout::ViewMode::Web);
+        h.get_all_by_role_and_label(Role::Button, "Print Layout").max_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+        type_after_click(&mut h, "Print Layout", " print");
+        assert_eq!(h.state().session.view.mode, wordcraft_layout::ViewMode::Print);
+
+        // The language item opens its menu; a click elsewhere on the status bar cancels it.
+        let lang_label = crate::ribbon::caret_language(h.state());
+        let lang = h.get_by_label(&lang_label).rect();
+        h.get_by_label(&lang_label).click();
+        h.step();
+        h.step();
+        assert!(egui::Popup::is_any_open(&h.ctx), "the language menu opened");
+        // Bare status bar: past the language item, and past the missing-fonts item after it when the
+        // document's fonts aren't installed (#4770), however many there are.
+        let right = h.query_by_label_contains(" not installed").map_or(lang.max.x, |n| n.rect().max.x);
+        let elsewhere = egui::pos2(right + 40.0, lang.center().y);
+        for pressed in [true, false] {
+            h.hover_at(elsewhere);
+            h.event(egui::Event::PointerButton { pos: elsewhere, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        }
+        h.step();
+        assert!(!egui::Popup::is_any_open(&h.ctx), "the click closed the language menu");
+        type_after_click(&mut h, "language menu cancelled", " lang");
+
+        // Back on Home, a text field still takes the focus: the font size box.
+        h.get_by_role_and_label(Role::Button, "Home").click();
+        type_after_click(&mut h, "Home tab", " home");
+        let before = body_text(h.state());
+        let size_box = h
+            .get_all_by_role(Role::TextInput)
+            .find(|n| n.value().is_some_and(|v| v.trim().parse::<f64>().is_ok()))
+            .expect("the font size box")
+            .rect();
+        for pressed in [true, false] {
+            h.hover_at(size_box.center());
+            h.event(egui::Event::PointerButton {
+                pos: size_box.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        h.step();
+        h.step();
+        assert!(!h.state().canvas.focused, "the font size box took keyboard focus");
+        h.event(egui::Event::Text("4".into()));
+        h.step();
+        assert!(!h.state().canvas.focused, "the font size box keeps focus while edited");
+        assert_eq!(body_text(h.state()), before, "typing went into the font size box, not the page");
+    }
+
+    /// #330: Word's shortcuts work from the keyboard — Ctrl+Alt+1 (⌘⌥1) applies Heading 1, and
+    /// an Alt shortcut doesn't also type the character its key would produce.
+    #[test]
+    fn word_shortcuts_run_from_the_keyboard() {
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app(),
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        h.event(egui::Event::Text("Kilns".into()));
+        h.step();
+        h.event(key(egui::Key::Num1, egui::Modifiers::COMMAND | egui::Modifiers::ALT));
+        h.step();
+        let style =
+            |h: &egui_kittest::Harness<WordApp>| h.state().session.doc.para_at(&wordcraft_doc::Pos::body(0, 0)).and_then(|p| p.props.style.clone());
+        assert_eq!(style(&h).as_deref(), Some("Heading1"));
+        // Alt+F7 (next misspelling) can come with key text on some platforms; none is typed.
+        h.event(key(egui::Key::F7, egui::Modifiers::ALT));
+        h.event(egui::Event::Text("x".into()));
+        h.step();
+        assert_eq!(h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body), "Kilns");
+    }
+
+    /// #1669: with Shift held, Backspace still erases (#707) and Delete cuts the selection, doing
+    /// nothing without one, as in Word for Windows. (Windows sends Shift+Delete as a Cut; macOS and
+    /// Linux send the key, which reached no command.)
+    #[test]
+    fn shift_delete_cuts_the_selection_and_shift_backspace_erases() {
+        let mut h = harness(app());
+        for _ in 0..6 {
+            h.step();
+        }
+        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let body = |h: &egui_kittest::Harness<WordApp>| h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body);
+        h.event(egui::Event::Text("Kilns fire clay".into()));
+        h.step();
+        h.event(key(egui::Key::Backspace, egui::Modifiers::SHIFT));
+        h.step();
+        assert_eq!(body(&h), "Kilns fire cla");
+        h.event(key(egui::Key::Home, egui::Modifiers::NONE));
+        h.event(key(egui::Key::Delete, egui::Modifiers::SHIFT));
+        h.step();
+        assert_eq!(body(&h), "Kilns fire cla", "no selection: nothing to cut");
+        h.state_mut().run("select.text", json!({"text": "fire "})).unwrap();
+        h.event(key(egui::Key::Delete, egui::Modifiers::SHIFT));
+        h.step();
+        assert_eq!(body(&h), "Kilns cla");
+        assert_eq!(h.state().session.clipboard_text, "fire ", "cut, not just deleted");
+    }
+
+    /// #1538: inserting WordArt leaves its text selected, so Delete erased only the text and the
+    /// empty box stayed. Escape now selects the box itself, Delete removes it, and a second Escape
+    /// is back to a caret in the body.
+    #[test]
+    fn escape_selects_a_wordart_box_and_delete_removes_it() {
+        let mut a = app();
+        let id = a.run("insert.wordArt", json!({})).unwrap()["story"].as_u64().unwrap() as u32;
+        assert!(canvas::in_text_box(&a), "the WordArt's text is selected after inserting it");
+        let mut h = harness(a);
+        h.run_steps(4);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(wordcraft_engine::cmd::objects::object_selection(&h.state().session).is_some(), "Escape selects the box");
+        h.key_press(egui::Key::Delete);
+        h.run_steps(2);
+        assert_eq!(h.state().session.doc.text_box_anchor(id), None, "Delete removed the WordArt");
+        assert!(h.state_mut().session.undo(), "one undo brings it back");
+        assert!(h.state().session.doc.text_box_anchor(id).is_some());
+        h.run_steps(2);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        let s = &h.state().session;
+        assert!(s.sel.is_collapsed() && s.sel.focus.story == wordcraft_doc::StoryRef::Body, "a second Escape leaves a caret in the body");
+    }
+
+    /// #1218: Ctrl+Q resets the paragraph formatting and nothing else; it also closed the window
+    /// (asking to save) on Windows and Linux. ⌘Q still quits on the Mac.
+    #[test]
+    fn ctrl_q_resets_the_paragraph_without_closing_the_window() {
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app(),
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let closes = |h: &egui_kittest::Harness<WordApp>| {
+            h.output().viewport_output.values().flat_map(|v| v.commands.iter()).any(|c| matches!(c, egui::ViewportCommand::Close))
+        };
+        let align = |h: &egui_kittest::Harness<WordApp>| h.state().session.doc.para_at(&wordcraft_doc::Pos::body(0, 0)).and_then(|p| p.props.align);
+        h.event(egui::Event::Text("Kilns".into()));
+        h.step();
+        h.state_mut().run("para.alignCenter", json!({})).unwrap();
+        h.step();
+        assert!(align(&h).is_some());
+        // Off the Mac, Ctrl is the command key: egui sets both `ctrl` and `command`.
+        let ctrl_q = if cfg!(target_os = "macos") { egui::Modifiers::CTRL } else { egui::Modifiers::CTRL | egui::Modifiers::COMMAND };
+        h.event(key(egui::Key::Q, ctrl_q));
+        h.step();
+        assert_eq!(align(&h), None, "Ctrl+Q resets the paragraph formatting");
+        // Ctrl+Q as Windows and Linux send it, on any host.
+        h.event(key(egui::Key::Q, egui::Modifiers::CTRL | egui::Modifiers::COMMAND));
+        h.step();
+        assert!(!closes(&h), "Ctrl+Q doesn't close the window");
+        h.event(key(egui::Key::Q, egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND));
+        h.step();
+        assert!(closes(&h), "⌘Q still quits on the Mac");
+    }
+
+    /// #819: Alt+Q opens Search with its box focused, as in Word: the Q isn't typed into the
+    /// document, and what is typed next goes into the search box.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn alt_q_opens_search_and_typing_goes_there() {
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app(),
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        h.event(egui::Event::Text("Kilns".into()));
+        h.step();
+        // Some platforms send the key's text with an Alt shortcut; it isn't typed.
+        h.event(key(egui::Key::Q, egui::Modifiers::ALT));
+        h.event(egui::Event::Text("q".into()));
+        h.step();
+        let query = |h: &egui_kittest::Harness<WordApp>| match &h.state().dialog {
+            Some(dialogs::Dialog::Commands { query, .. }) => Some(query.clone()),
+            _ => None,
+        };
+        assert_eq!(query(&h).as_deref(), Some(""), "Search is open and empty");
+        h.step();
+        {
+            use egui_kittest::kittest::Queryable;
+            assert!(h.query_by_label_contains("Word Count").is_some(), "an empty box suggests commands, as Word's does");
+        }
+        h.event(egui::Event::Text("bold".into()));
+        h.step();
+        assert_eq!(query(&h).as_deref(), Some("bold"), "typing goes into the search box");
+        assert_eq!(h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body), "Kilns");
+        h.event(key(egui::Key::Escape, egui::Modifiers::NONE));
+        h.step();
+        h.step();
+        assert!(h.state().dialog.is_none(), "Escape closes Search");
+        // Words that name no command: Enter finds them in the document, in the Navigation pane.
+        h.event(key(egui::Key::Q, egui::Modifiers::ALT));
+        h.step();
+        h.step();
+        // Typing sends each key's press before its text.
+        h.event(key(egui::Key::K, egui::Modifiers::SHIFT));
+        h.event(egui::Event::Text("Kilns".into()));
+        h.step();
+        h.event(key(egui::Key::Enter, egui::Modifiers::NONE));
+        h.step();
+        h.step();
+        assert!(h.state().dialog.is_none(), "Enter ran the search");
+        assert!(h.state().session.view.nav_pane, "the Navigation pane shows the results");
+        assert_eq!(h.state().session.find.results.len(), 1);
+    }
+
+    /// #819: `tools.search` with a query lists matching commands for scripts and agents; every
+    /// word has to match, so "insert table" finds the command that inserts a table.
+    #[test]
+    fn search_command_matches_every_word() {
+        let mut a = app();
+        let r = a.run("tools.search", json!({"query": "insert table"})).unwrap();
+        let ids: Vec<&str> = r["matches"].as_array().unwrap().iter().filter_map(|m| m["id"].as_str()).collect();
+        assert!(ids.contains(&"insert.table"), "{ids:?}");
+        assert!(r["matches"].as_array().unwrap().iter().all(|m| {
+            let hay = format!("{} {} {}", m["label"], m["location"], m["id"]).to_lowercase();
+            hay.contains("insert") && hay.contains("table")
+        }));
+        assert_eq!(a.run("tools.search", json!({"query": "   "})).unwrap()["matches"], json!([]));
+        assert_eq!(a.run("tools.search", json!({"query": "zzqqxx"})).unwrap()["matches"], json!([]));
+        assert!(a.dialog.is_none(), "a query never opens the box");
+        a.run("tools.search", json!({})).unwrap();
+        assert!(matches!(a.dialog, Some(dialogs::Dialog::Commands { .. })), "no query opens Search");
+    }
+
+    /// Save writes the document first, then carries on with what the user asked for.
+    #[test]
+    fn save_then_continue() {
+        let dir = scratch("save");
+        let path = docx_on_disk(&dir, "Draft");
+        let mut a = app();
+        a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        a.run("text.insert", json!({"text": "Revised "})).unwrap();
+        a.run("file.new", json!({})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+        assert_eq!(prompt(&a), None);
+        assert_eq!(a.session.path, None, "the new document replaced the saved one");
+        let saved = wordcraft_engine::io::open_path(&path).unwrap();
+        assert!(saved.plain_text(wordcraft_doc::StoryRef::Body).contains("Revised Draft"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Save As to a format that doesn't keep everything (a .png of page 1, plain text) reports
+    /// `saved` but leaves the document unsaved; the prompt took that as saved and replaced it.
+    #[test]
+    fn a_save_that_drops_content_does_not_continue() {
+        for ext in ["png", "txt"] {
+            let dir = scratch(&format!("lossy-{ext}"));
+            let picked = dir.join(format!("novel.{ext}")).to_string_lossy().to_string();
+            let mut a = typed();
+            a.services.pick_save = Some(Box::new(move |_| Some(picked.clone())));
+            a.run("file.new", json!({})).unwrap();
+            a.status_msg = None;
+            let r = a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+            assert_eq!(r["done"], false, "{ext}: the New was cancelled");
+            assert!(dir.join(format!("novel.{ext}")).exists(), "{ext}: the copy was written");
+            assert_eq!(prompt(&a), None);
+            assert!(body_text(&a).contains(UNSAVED), "{ext}: the document is kept");
+            assert!(a.session.dirty);
+            assert!(a.status_msg.is_some(), "{ext}: the status bar says why");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Web: a download in a format that doesn't keep everything marked the document saved, so
+    /// the prompt and the leave-page guard let it go.
+    #[test]
+    fn web_downloads_that_drop_content_leave_the_document_unsaved() {
+        for name in ["novel.png", "novel.txt", "novel.md"] {
+            let mut a = typed();
+            a.services.download = Some(Box::new(|_, _| Ok(())));
+            a.execute("file.saveAs", json!({"path": name})).unwrap();
+            assert!(a.session.dirty, "{name}");
+        }
+        for name in ["novel.docx", "novel.docm", "novel.DOTX", "novel.dotm", "novel.odt", "novel.rtf"] {
+            let mut a = typed();
+            a.services.download = Some(Box::new(|_, _| Ok(())));
+            a.execute("file.saveAs", json!({"path": name})).unwrap();
+            assert!(!a.session.dirty, "{name}");
+        }
+    }
+
+    /// Macro-enabled documents and templates keep everything (#172), so once saved in this
+    /// session AutoSave covers them like a .docx.
+    #[test]
+    fn autosave_covers_macro_enabled_documents_and_templates() {
+        for ext in ["docm", "dotx", "dotm"] {
+            let dir = scratch(&format!("autosave-{ext}"));
+            let path = dir.join(format!("novel.{ext}"));
+            let mut a = typed();
+            a.run("file.save", json!({"path": path.to_string_lossy()})).unwrap();
+            assert!(a.autosaves(), "{ext}");
+            a.run("text.insert", json!({"text": "More "})).unwrap();
+            a.autosave_tick(now_ms() + 10_000.0);
+            assert!(!a.session.dirty, "{ext}: AutoSave wrote the file");
+            let saved = wordcraft_engine::io::open_path(&path).unwrap();
+            assert!(saved.plain_text(wordcraft_doc::StoryRef::Body).contains("More "), "{ext}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn renaming_a_saved_file_keeps_autosave_and_replaces_its_recent_entry() {
+        let dir = scratch("rename-autosave");
+        let path = dir.join("notes.docx");
+        let renamed = dir.join("Notes v2.docx");
+        let mut a = typed();
+        a.run("file.save", json!({"path": path.to_string_lossy()})).unwrap();
+        assert!(a.autosaves());
+        a.run("file.rename", json!({"name": "Notes v2"})).unwrap();
+        assert_eq!(a.session.path.as_deref(), Some(renamed.as_path()));
+        assert!(a.autosaves(), "AutoSave still covers the renamed file");
+        assert_eq!(a.ui.recent.first(), Some(&renamed.to_string_lossy().to_string()));
+        assert!(!a.ui.recent.contains(&path.to_string_lossy().to_string()), "{:?}", a.ui.recent);
+        a.run("text.insert", json!({"text": "More "})).unwrap();
+        a.autosave_tick(now_ms() + 10_000.0);
+        assert!(!a.session.dirty, "AutoSave wrote the renamed file");
+        let saved = wordcraft_engine::io::open_path(&renamed).unwrap();
+        assert!(saved.plain_text(wordcraft_doc::StoryRef::Body).contains("More "));
+        assert!(!path.exists());
+
+        // A file opened but not saved in this session doesn't gain AutoSave by being renamed.
+        let mut b = app();
+        b.run("file.open", json!({"path": renamed.to_string_lossy()})).unwrap();
+        assert!(!b.saved_here());
+        b.run("file.rename", json!({"name": "Notes v3"})).unwrap();
+        assert!(!b.saved_here() && !b.autosaves());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Web: the download callback couldn't report a failure, so Save marked the document saved
+    /// and the prompt went ahead even when no download started.
+    #[test]
+    fn a_failed_download_is_not_a_save() {
+        let mut a = typed();
+        a.services.download = Some(Box::new(|_, _| Err("blocked by the browser".into())));
+        assert!(a.execute("file.save", json!({})).is_err());
+        assert!(a.session.dirty);
+
+        a.run("file.new", json!({})).unwrap();
+        a.status_msg = None;
+        // A failed save is an error, not a quiet Cancel (#1445); the New doesn't run.
+        let err = a.run("ui.saveChanges", json!({"answer": "save"})).unwrap_err();
+        assert!(err.contains("still open") && err.contains("blocked by the browser"), "{err}");
+        assert!(body_text(&a).contains(UNSAVED));
+        assert!(a.session.dirty);
+        let msg = a.status_msg.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
+        assert!(msg.contains("blocked by the browser"), "the status bar says why: {msg:?}");
+    }
+
+    /// #1315: a web app whose `download` hands the save to the browser's picker, which finishes
+    /// later. Returns the app (with unsaved typing) and the saves its download starts, plus the
+    /// last ticket started.
+    fn web_picker_app() -> (WordApp, async_saves::AsyncSaves, std::rc::Rc<std::cell::Cell<u64>>) {
+        let mut a = typed();
+        let saves = async_saves::AsyncSaves::default();
+        let last = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (hook, seen) = (saves.clone(), last.clone());
+        a.services.download = Some(Box::new(move |_, _| {
+            seen.set(hook.start());
+            Ok(())
+        }));
+        a.services.async_saves = Some(saves.clone());
+        (a, saves, last)
+    }
+
+    /// #1315: Save in the prompt before New waits for the picker: New runs only once the file
+    /// is written and closed.
+    #[test]
+    fn web_save_before_new_waits_for_the_picker_to_finish() {
+        let (mut a, saves, last) = web_picker_app();
+        a.run("file.new", json!({})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        let r = a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+        assert_eq!(r["pending"], "save", "{r}");
+        assert_eq!(saves.pending(), 1);
+        a.settle_async_saves();
+        assert!(body_text(&a).contains(UNSAVED), "nothing is replaced while the picker is open");
+        saves.finish(last.get(), async_saves::SaveOutcome::Saved);
+        a.settle_async_saves();
+        assert!(!body_text(&a).contains(UNSAVED), "the New ran once the save finished");
+        assert!(!a.session.dirty);
+        assert_eq!(prompt(&a), None);
+    }
+
+    /// #1315: cancelling the picker, or a write/close that fails, keeps the document: its text,
+    /// its undo, still unsaved, and the prompt back with the reason. Nothing is replaced.
+    #[test]
+    fn web_save_before_new_that_is_cancelled_or_fails_keeps_the_document() {
+        for (outcome, reason) in
+            [(async_saves::SaveOutcome::Cancelled, "cancel"), (async_saves::SaveOutcome::Failed("the disk is full".into()), "the disk is full")]
+        {
+            let (mut a, saves, last) = web_picker_app();
+            a.run("file.new", json!({})).unwrap();
+            a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+            a.status_msg = None;
+            saves.finish(last.get(), outcome.clone());
+            a.settle_async_saves();
+            assert!(body_text(&a).contains(UNSAVED), "{outcome:?}: nothing was replaced");
+            assert!(a.session.dirty, "{outcome:?}: still unsaved");
+            assert_eq!(prompt(&a), Some("saveChanges"), "{outcome:?}: the prompt is back");
+            let message = prompt_message(&a).unwrap_or_default();
+            assert!(message.contains("still open") && message.contains(reason), "{outcome:?}: {message}");
+            let status = a.status_msg.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
+            assert!(status.contains(reason), "{outcome:?}: the status bar says why: {status:?}");
+            // The undo history is still there.
+            a.execute("edit.undo", json!({})).unwrap();
+            assert!(!body_text(&a).contains(UNSAVED), "{outcome:?}: the typing can be undone");
+        }
+    }
+
+    /// #1315 review: the prompt's Save is in the picker (ticket 1), the user edits and saves
+    /// again (ticket 2, which marks the document saved at once). Ticket 1 ending doesn't let the
+    /// held-back New replace the document while ticket 2 hasn't written its edits.
+    #[test]
+    fn web_overlapping_saves_hold_the_replacement() {
+        let (mut a, saves, last) = web_picker_app();
+        a.run("file.new", json!({})).unwrap();
+        a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+        let first = last.get();
+        a.run("text.insert", json!({"text": "Later edit "})).unwrap();
+        a.execute("file.save", json!({})).unwrap();
+        assert!(!a.session.dirty, "the second save marked the document saved");
+        saves.finish(first, async_saves::SaveOutcome::Saved);
+        a.settle_async_saves();
+        assert!(body_text(&a).contains("Later edit") && body_text(&a).contains(UNSAVED), "nothing was replaced");
+        assert_eq!(prompt(&a), Some("saveChanges"), "the prompt asks again");
+    }
+
+    /// #1315 review: edited while the picker was open, then the save ends: those edits aren't
+    /// in the file, so the prompt asks again instead of running New.
+    #[test]
+    fn web_save_that_ends_after_an_edit_asks_again() {
+        let (mut a, saves, last) = web_picker_app();
+        a.run("file.new", json!({})).unwrap();
+        a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+        a.run("text.insert", json!({"text": "Later edit "})).unwrap();
+        saves.finish(last.get(), async_saves::SaveOutcome::Saved);
+        a.settle_async_saves();
+        assert!(body_text(&a).contains("Later edit"), "nothing was replaced");
+        assert!(a.session.dirty);
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        assert_eq!(prompt_message(&a).as_deref(), Some(""));
+    }
+
+    /// #1315 review: the status bar says New/Open is waiting for the save; a cancelled picker
+    /// says it was cancelled, not that saving failed.
+    #[test]
+    fn web_save_prompt_says_it_waits_and_that_a_cancel_was_a_cancel() {
+        let (mut a, saves, last) = web_picker_app();
+        a.run("file.new", json!({})).unwrap();
+        a.status_msg = None;
+        a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+        let status = a.status_msg.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
+        assert!(status.contains("Waiting for the save"), "{status:?}");
+        saves.finish(last.get(), async_saves::SaveOutcome::Cancelled);
+        a.settle_async_saves();
+        let message = prompt_message(&a).unwrap_or_default();
+        assert!(message.contains("cancelled") && message.contains("still open"), "{message}");
+        assert!(!message.contains("Couldn't save"), "a cancel isn't a failure: {message}");
+    }
+
+    /// #1315 review: a document dropped or picked on the web (`file.open` with its bytes) waits
+    /// for the save too, then opens.
+    #[test]
+    fn web_save_before_open_opens_the_file_once_saved() {
+        let dir = scratch("web-open-after-save");
+        let bytes = std::fs::read(docx_on_disk(&dir, "Picked document")).unwrap();
+        let (mut a, saves, last) = web_picker_app();
+        let data = wordcraft_engine::cmd::insert::base64_encode(&bytes);
+        a.run("file.open", json!({"path": "picked.docx", "data": data})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+        a.settle_async_saves();
+        assert!(body_text(&a).contains(UNSAVED), "nothing opened while the picker is open");
+        saves.finish(last.get(), async_saves::SaveOutcome::Saved);
+        a.settle_async_saves();
+        assert!(body_text(&a).contains("Picked document"), "the picked file opened: {:?}", body_text(&a));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1315: while the picker save is in flight the document's save isn't confirmed, so New
+    /// asks again instead of replacing it.
+    #[test]
+    fn web_new_while_a_picker_save_is_in_flight_asks_first() {
+        let (mut a, _saves, _last) = web_picker_app();
+        a.execute("file.save", json!({})).unwrap();
+        a.run("file.new", json!({})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"));
+        assert!(body_text(&a).contains(UNSAVED), "nothing was replaced");
+    }
+
+    /// #1315: a save that ends after the document was replaced neither runs the held-back New on
+    /// the new document nor marks it unsaved.
+    #[test]
+    fn web_picker_save_ending_after_the_document_changed_leaves_the_new_one_alone() {
+        for outcome in [async_saves::SaveOutcome::Saved, async_saves::SaveOutcome::Failed("gone".into())] {
+            let (mut a, saves, last) = web_picker_app();
+            a.run("file.new", json!({})).unwrap();
+            a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+            // Another document replaces it (an agent's or a script's command) while the picker is open.
+            a.execute("file.new", json!({})).unwrap();
+            a.execute("text.insert", json!({"text": "Second document"})).unwrap();
+            a.session.dirty = false;
+            saves.finish(last.get(), outcome.clone());
+            a.settle_async_saves();
+            assert!(body_text(&a).contains("Second document"), "{outcome:?}: the held-back New didn't run on it");
+            assert!(!a.session.dirty, "{outcome:?}: the new document isn't marked unsaved");
+            assert_eq!(prompt(&a), None, "{outcome:?}");
+        }
+    }
+
+    /// A new document has no path: Save goes through Save As, and cancelling that cancels the New.
+    #[test]
+    fn save_as_cancelled_keeps_the_document() {
+        let mut a = typed();
+        a.services.pick_save = Some(Box::new(|_| None));
+        a.run("file.new", json!({})).unwrap();
+        a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+        assert_eq!(prompt(&a), None);
+        assert!(body_text(&a).contains(UNSAVED));
+        assert!(a.session.dirty);
+    }
+
+    #[test]
+    fn save_as_picked_saves_then_continues() {
+        let dir = scratch("saveas");
+        let path = dir.join("novel.docx");
+        let picked = path.to_string_lossy().to_string();
+        let mut a = typed();
+        a.services.pick_save = Some(Box::new(move |_| Some(picked.clone())));
+        a.run("file.close", json!({})).unwrap();
+        a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+        assert!(a.quit_requested);
+        let saved = wordcraft_engine::io::open_path(&path).unwrap();
+        assert!(saved.plain_text(wordcraft_doc::StoryRef::Body).contains(UNSAVED));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Scripts and agents (control channel, MCP bridge) are never asked anything.
+    #[test]
+    fn programmatic_commands_never_prompt() {
+        let ctx = egui::Context::default();
+        let mut a = typed();
+        let (req, _reply) = ControlRequest::new("engine.execute", json!({"command": "file.new"}));
+        control::handle(&mut a, &ctx, &req);
+        assert_eq!(prompt(&a), None);
+        assert!(!body_text(&a).contains(UNSAVED));
+    }
+
+    /// Send `engine.execute` the way the control channel does and return the reply (#1268).
+    fn control_execute(a: &mut WordApp, params: Value) -> Value {
+        let ctx = egui::Context::default();
+        let (req, _reply) = ControlRequest::new("engine.execute", params);
+        match control::handle(a, &ctx, &req) {
+            control::Outcome::Done(v) => v,
+            _ => json!({"ok": false, "error": "not a reply"}),
+        }
+    }
+
+    /// A programmatic `file.close` on unsaved work doesn't quit and lose it (#1268).
+    #[test]
+    fn programmatic_close_keeps_unsaved_work() {
+        let mut a = typed();
+        let r = control_execute(&mut a, json!({"command": "file.close"}));
+        assert_eq!(r["ok"], json!(false), "{r}");
+        let e = r["error"].as_str().unwrap_or("");
+        assert!(e.contains("unsaved") && e.contains("force"), "{e}");
+        assert!(!a.quit_requested);
+        assert!(body_text(&a).contains(UNSAVED));
+
+        let r = control_execute(&mut a, json!({"command": "file.close", "params": {"force": true}}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert!(a.quit_requested);
+
+        let mut clean = app();
+        let r = control_execute(&mut clean, json!({"command": "file.close"}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert!(clean.quit_requested);
+    }
+
+    /// Every way to name `file.close` over the control channel is guarded (#1268).
+    #[test]
+    fn programmatic_close_guard_covers_every_form() {
+        let ctx = egui::Context::default();
+        let send = |a: &mut WordApp, method: &str, params: Value| match control::handle(a, &ctx, &ControlRequest::new(method, params).0) {
+            control::Outcome::Done(v) => v,
+            _ => json!({"ok": false, "error": "not a reply"}),
+        };
+        let refused = [
+            ("file.close", json!({})),
+            ("command", json!({"id": "file.close"})),
+            ("command", json!({"command": "file.close", "params": {"force": "yes"}})),
+            ("file.close", json!({"force": "yes"})),
+            ("file.close", json!({"force": 1})),
+        ];
+        for (method, params) in refused {
+            let mut a = typed();
+            let r = send(&mut a, method, params.clone());
+            assert_eq!(r["ok"], json!(false), "{method} {params}: {r}");
+            assert!(!a.quit_requested, "{method} {params}");
+            assert!(body_text(&a).contains(UNSAVED));
+        }
+        let mut a = typed();
+        let r = send(&mut a, "file.close", json!({"force": true}));
+        assert_eq!(r["ok"], json!(true), "{r}");
+        assert!(a.quit_requested);
+    }
+
+    const MAILINGS: [&str; 3] = ["mailings.envelopes", "mailings.labels", "mailings.finish"];
+
+    /// What the user gave: Envelopes and Labels without anything open their dialogs (#407).
+    fn mailing(id: &str) -> Value {
+        match id {
+            "mailings.envelopes" => json!({"delivery": "Ada"}),
+            "mailings.labels" => json!({"text": "Ada"}),
+            _ => json!({}),
+        }
+    }
+
+    /// Envelopes, Labels and Finish & Merge replace the document with a new one, like New, but
+    /// the ribbon ran them at once and the unsaved document was gone without a question.
+    #[test]
+    fn mailings_ask_before_replacing_unsaved_work() {
+        for id in MAILINGS {
+            let mut a = typed();
+            a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
+            let document = a.session.document_id();
+            a.run(id, mailing(id)).unwrap();
+            assert_eq!(prompt(&a), Some("saveChanges"), "{id}");
+            assert_eq!(a.session.document_id(), document, "{id}: untouched while the prompt is up");
+
+            a.run("ui.saveChanges", json!({"answer": "cancel"})).unwrap();
+            assert_eq!(prompt(&a), None);
+            assert_eq!(a.session.document_id(), document, "{id}: Cancel keeps the document");
+            assert!(body_text(&a).contains(UNSAVED));
+            assert!(a.session.dirty);
+
+            a.run(id, mailing(id)).unwrap();
+            a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
+            assert_eq!(prompt(&a), None);
+            assert_ne!(a.session.document_id(), document, "{id}: Don't Save makes the new document");
+            assert_eq!(a.session.path, None);
+        }
+        // A `path` that isn't text merges into a new document, like no path at all.
+        let mut a = typed();
+        a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
+        a.run("mailings.finish", json!({"path": null})).unwrap();
+        assert_eq!(prompt(&a), Some("saveChanges"));
+    }
+
+    /// A clean document is replaced straight away, like New; a merge written to a file
+    /// (`mailings.finish` with `path`) doesn't replace anything, so it never asks.
+    #[test]
+    fn mailings_on_a_clean_document_or_into_a_file_do_not_ask() {
+        let dir = scratch("merge-to-file");
+        for id in MAILINGS {
+            let mut a = app();
+            a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
+            a.run("file.save", json!({"path": dir.join("saved.docx").to_string_lossy()})).unwrap();
+            assert!(!a.session.dirty);
+            let document = a.session.document_id();
+            a.run(id, mailing(id)).unwrap();
+            assert_eq!(prompt(&a), None, "{id}");
+            assert_ne!(a.session.document_id(), document, "{id}");
+        }
+        let out = dir.join("merged.docx");
+        let mut a = typed();
+        a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
+        a.run("mailings.finish", json!({"path": out.to_string_lossy()})).unwrap();
+        assert_eq!(prompt(&a), None);
+        assert!(out.exists());
+        assert!(body_text(&a).contains(UNSAVED));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The result is a new, untitled document: Save, AutoSave and the title never point at the
+    /// file the original came from, even after Save in the prompt wrote that file.
+    #[test]
+    fn mailings_results_never_save_over_the_original() {
+        for id in MAILINGS {
+            let dir = scratch(&format!("mailings-{}", id.len()));
+            let path = docx_on_disk(&dir, "Signed contract");
+            let mut a = app();
+            a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+            a.run("text.insert", json!({"text": "Revised "})).unwrap();
+            a.run("file.save", json!({})).unwrap();
+            assert!(a.autosaves());
+            a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
+            a.run("text.insert", json!({"text": "Again "})).unwrap();
+            a.run(id, mailing(id)).unwrap();
+            a.run("ui.saveChanges", json!({"answer": "save"})).unwrap();
+            assert_eq!(prompt(&a), None);
+            let saved = std::fs::read(&path).unwrap();
+            assert!(
+                wordcraft_engine::io::open_path(&path).unwrap().plain_text(wordcraft_doc::StoryRef::Body).contains("Revised Again Signed"),
+                "{id}: Save wrote the document first"
+            );
+
+            assert_eq!(a.session.path, None, "{id}");
+            assert!(!a.saved_here() && !a.autosaves(), "{id}: AutoSave doesn't cover the result");
+            assert_ne!(a.title_stem(), "contract", "{id}: titled as a new document");
+            a.run("text.insert", json!({"text": "Note "})).unwrap();
+            a.autosave_tick(now_ms() + 10_000.0);
+            a.run("file.save", json!({})).unwrap();
+            a.run("edit.undo", json!({})).unwrap();
+            a.run("edit.undo", json!({})).unwrap();
+            a.run("file.save", json!({})).unwrap();
+            a.autosave_tick(now_ms() + 20_000.0);
+            assert_eq!(std::fs::read(&path).unwrap(), saved, "{id}: the original file is never overwritten");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Scripts and agents (control channel, MCP bridge) replace the document without a question.
+    #[test]
+    fn programmatic_mailings_never_prompt() {
+        let ctx = egui::Context::default();
+        for id in MAILINGS {
+            let mut a = typed();
+            a.execute("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
+            let document = a.session.document_id();
+            let (req, _reply) = ControlRequest::new("engine.execute", json!({"command": id}));
+            control::handle(&mut a, &ctx, &req);
+            assert_eq!(prompt(&a), None, "{id}");
+            assert_ne!(a.session.document_id(), document, "{id}");
+            assert_eq!(a.session.path, None, "{id}");
+        }
+    }
+
+    /// Review finding: with undo kept across the swap, an agent's Undo brought document A back
+    /// under the id of the mailing result B while a prompt about B was up, and Don't Save then
+    /// threw away A. The history starts afresh instead, so the prompt only ever discards B.
+    #[test]
+    fn undo_after_a_mailing_cannot_redirect_a_pending_prompt() {
+        for id in MAILINGS {
+            let mut a = typed();
+            a.execute("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
+            a.execute(id, json!({})).unwrap();
+            let result = body_text(&a);
+            let b = a.session.document_id();
+            assert!(a.session.dirty, "{id}: the result is unsaved");
+            a.run("file.new", json!({})).unwrap();
+            assert_eq!(prompt(&a), Some("saveChanges"), "{id}");
+
+            a.execute("edit.undo", json!({})).unwrap();
+            assert_eq!(a.session.document_id(), b, "{id}");
+            assert_eq!(body_text(&a), result, "{id}: nothing from before the mailing comes back");
+            a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
+            assert_ne!(a.session.document_id(), b, "{id}: Don't Save discarded the document it asked about");
+        }
+    }
+
+    /// Review finding: with undo kept across the swap, Undo → Save As → Redo put the mailing result
+    /// under the saved file, and Save or AutoSave then wrote it there.
+    #[test]
+    fn redo_after_a_mailing_cannot_put_the_result_under_a_saved_file() {
+        for id in MAILINGS {
+            let dir = scratch(&format!("mailings-redo-{}", id.len()));
+            let path = docx_on_disk(&dir, "Signed contract");
+            let copy = dir.join("copy.docx");
+            let on_file = |p: &std::path::Path| wordcraft_engine::io::open_path(p).unwrap().plain_text(wordcraft_doc::StoryRef::Body);
+            let mut a = app();
+            a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+            a.run("mailings.recipients", json!({"csv": "Name\nAda"})).unwrap();
+            a.run("file.save", json!({})).unwrap();
+            a.run(id, mailing(id)).unwrap();
+            assert_eq!(prompt(&a), None, "{id}: the document was saved");
+            let result = body_text(&a);
+
+            a.run("edit.undo", json!({})).unwrap();
+            assert_eq!(body_text(&a), result, "{id}: history starts afresh, like New");
+            a.run("file.saveAs", json!({"path": copy.to_string_lossy()})).unwrap();
+            let written = on_file(&copy);
+            a.run("edit.redo", json!({})).unwrap();
+            assert_eq!(body_text(&a), result, "{id}: nothing to redo");
+            a.run("file.save", json!({})).unwrap();
+            a.autosave_tick(now_ms() + 10_000.0);
+            assert_eq!(on_file(&copy), written, "{id}");
+            assert!(on_file(&path).contains("Signed contract"), "{id}: the original is untouched");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Surfaces finding 3: AutoSave rewrote any opened .docx ~2.5 s after the first keystroke,
+    /// deleting whatever the reader doesn't model (content controls, charts, macros…).
+    #[test]
+    fn opened_files_are_not_autosaved_until_the_user_saves() {
+        let dir = scratch("autosave");
+        let path = docx_on_disk(&dir, "Original");
+        let before = std::fs::read(&path).unwrap();
+        let mut a = app();
+        a.run("file.open", json!({"path": path.to_string_lossy()})).unwrap();
+        a.run("text.insert", json!({"text": "Typed "})).unwrap();
+        a.autosave_tick(now_ms() + 10_000.0);
+        assert!(std::fs::read(&path).unwrap() == before, "an opened file is never rewritten behind the user's back");
+        assert!(a.session.dirty);
+
+        // After an explicit save, later changes are saved automatically.
+        a.run("file.save", json!({})).unwrap();
+        a.run("text.insert", json!({"text": "More "})).unwrap();
+        assert!(a.session.dirty);
+        a.autosave_tick(now_ms() + 10_000.0);
+        assert!(!a.session.dirty);
+        let saved = wordcraft_engine::io::open_path(&path).unwrap();
+        assert!(saved.plain_text(wordcraft_doc::StoryRef::Body).contains("Typed More Original"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #196: a saved .md file showed AutoSave on, but AutoSave writes only formats that keep
+    /// everything, so edits stayed unsaved. The switch is now off and blocked with a reason, and
+    /// scripts turning it on get that reason as an error; a .docx saved here is covered.
+    #[test]
+    fn autosave_is_blocked_with_a_reason_for_files_it_cannot_keep() {
+        let dir = scratch("autosave-md");
+        let md = dir.join("notes.md");
+        std::fs::write(&md, "# Notes\n\nSome text\n").unwrap();
+        let mut a = app();
+        assert_eq!(a.autosave_block(), Some(AutoSaveBlock::Unsaved), "a new document has no file yet");
+        a.run("file.open", json!({"path": md.to_string_lossy()})).unwrap();
+        a.run("text.insert", json!({"text": "Typed "})).unwrap();
+        a.run("file.save", json!({})).unwrap();
+        assert!(a.autosave, "the preference stays on");
+        assert_eq!(a.autosave_block(), Some(AutoSaveBlock::Format { name: "notes.md".into() }));
+        assert!(!a.autosaves(), "the switch shows off");
+        let why = a.autosave_block().map(|b| b.reason()).unwrap_or_default();
+        assert!(why.contains("notes.md") && why.contains(".docx"), "{why}");
+        let err = a.run("file.autosave", json!({"value": true})).unwrap_err();
+        assert_eq!(err, why, "scripts are told why");
+        assert!(a.run("file.autosave", json!({"value": false})).is_ok(), "turning it off always works");
+        a.autosave = true;
+
+        // Save As .docx (what the greyed switch offers) lifts the block.
+        let docx = dir.join("notes.docx");
+        a.run("file.saveAs", json!({"path": docx.to_string_lossy()})).unwrap();
+        assert_eq!(a.autosave_block(), None);
+        assert!(a.autosaves());
+        a.run("text.insert", json!({"text": "More "})).unwrap();
+        a.autosave_tick(now_ms() + 10_000.0);
+        assert!(!a.session.dirty, "AutoSave wrote the .docx");
+        assert_eq!(a.run("file.autosave", json!({})).unwrap(), json!({"value": false}), "toggling turns it off");
+        assert!(!a.autosaves());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #176: in the browser saving is a download, so AutoSave can't keep a file up to date; the
+    /// switch is blocked with a reason instead of being on while nothing is saved.
+    #[test]
+    fn autosave_is_unavailable_in_the_browser() {
+        let services = Services { download: Some(Box::new(|_: &str, _: &[u8]| Ok(()))), ..Default::default() };
+        let mut a = WordApp::new(Session::new(wordcraft_doc::Document::new()), services);
+        a.run("text.insert", json!({"text": "Hello"})).unwrap();
+        a.run("file.save", json!({"path": "draft.docx"})).unwrap();
+        assert_eq!(a.autosave_block(), Some(AutoSaveBlock::Browser));
+        assert!(!a.autosaves());
+        let err = a.run("file.autosave", json!({"value": true})).unwrap_err();
+        assert!(err.contains("browser"), "{err}");
+    }
+
+    /// A web save that fails (the format can't be written, or the download is refused) keeps the
+    /// document's save stamps: revision, dates, author and zoom (from WordCraft #6824).
+    #[test]
+    fn failed_web_saves_restore_the_save_stamps() {
+        for id in ["file.save", "file.saveAs"] {
+            for name in ["draft.unsupported", "draft.docx"] {
+                let services = Services { download: Some(Box::new(|_: &str, _: &[u8]| Err("download refused".into()))), ..Default::default() };
+                let mut a = WordApp::new(Session::new(wordcraft_doc::Document::new()), services);
+                a.run("text.insert", json!({"text": "Hello"})).unwrap();
+                a.session.doc.core.modified = "2020-01-02T03:04:05Z".into();
+                a.session.doc.core.last_modified_by = "Previous author".into();
+                a.session.doc.core.revision = 7;
+                let core_before = a.session.doc.core.clone();
+                let zoom_before = a.session.doc.settings.zoom;
+                assert!(a.run(id, json!({"path": name})).is_err(), "{id}: {name}");
+                assert_eq!(a.session.doc.core, core_before, "{id}: {name}");
+                assert_eq!(a.session.doc.settings.zoom, zoom_before, "{id}: {name}");
+                assert!(a.session.dirty, "{id}: {name}");
+            }
+            let services = Services { download: Some(Box::new(|_: &str, _: &[u8]| Ok(()))), ..Default::default() };
+            let mut a = WordApp::new(Session::new(wordcraft_doc::Document::new()), services);
+            a.run("text.insert", json!({"text": "Hello"})).unwrap();
+            let revision_before = a.session.doc.core.revision;
+            a.run(id, json!({"path": "draft.docx"})).unwrap();
+            assert_eq!(a.session.doc.core.revision, revision_before.saturating_add(1));
+            assert!(!a.session.dirty);
+        }
+    }
+
+    /// Cancelling the Open picker (Mod+O) left the document as it was but turned AutoSave off.
+    #[test]
+    fn cancelling_open_keeps_autosave() {
+        let dir = scratch("autosave-open");
+        let path = dir.join("novel.docx");
+        let mut a = typed();
+        a.services.pick_open = Some(Box::new(|_| None));
+        a.run("file.save", json!({"path": path.to_string_lossy()})).unwrap();
+        assert!(a.autosaves());
+        a.run("file.open", json!({})).unwrap();
+        assert!(a.autosaves(), "the picker was cancelled; nothing was replaced");
+
+        a.run("text.insert", json!({"text": " continues"})).unwrap();
+        a.autosave_tick(now_ms() + 10_000.0);
+        assert!(!a.session.dirty);
+        let saved = wordcraft_engine::io::open_path(&path).unwrap();
+        assert!(saved.plain_text(wordcraft_doc::StoryRef::Body).contains("chapter continues"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A failing AutoSave used to be silent (`let _ =`) and retried every 2.5 s.
+    #[test]
+    fn autosave_failures_are_reported_once() {
+        let dir = scratch("autosave-fail");
+        let path = dir.join("gone").join("novel.docx");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut a = typed();
+        a.run("file.save", json!({"path": path.to_string_lossy()})).unwrap();
+        // The folder disappears (unplugged drive, network share gone).
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        a.run("text.insert", json!({"text": "More "})).unwrap();
+        a.status_msg = None;
+        a.autosave_tick(now_ms() + 10_000.0);
+        let msg = a.status_msg.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
+        assert!(msg.contains("AutoSave"), "the failure shows in the status bar: {msg:?}");
+        assert!(a.session.dirty);
+
+        // Not retried until the user saves again.
+        a.status_msg = None;
+        a.autosave_tick(now_ms() + 20_000.0);
+        assert!(a.status_msg.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Web Save of an opened .docm downloads a .docm, so its macros stay (Codex review, docm lane).
+    #[test]
+    fn web_save_keeps_the_opened_word_format() {
+        let mut doc = wordcraft_doc::Document::new();
+        doc.passthrough.insert("word/vbaProject.bin".into(), std::sync::Arc::new(vec![0xD0, 0xCF, 0x11, 0xE0, 1, 2, 3]));
+        doc.passthrough.insert("word/vbaData.xml".into(), std::sync::Arc::new(b"<wne:vbaSuppData/>".to_vec()));
+        // The docx reader's list of parts the project relates to (wordcraft_docx VBA_RELATED).
+        let related = "http://schemas.microsoft.com/office/2006/relationships/wordVbaData\tword/vbaData.xml\tapplication/vnd.ms-word.vbaData+xml\n";
+        doc.passthrough.insert("wordcraft:vbaProject.related".into(), std::sync::Arc::new(related.as_bytes().to_vec()));
+        let got: std::rc::Rc<std::cell::RefCell<Vec<(String, Vec<u8>)>>> = Default::default();
+        let sink = got.clone();
+        let services = Services {
+            download: Some(Box::new(move |n: &str, b: &[u8]| {
+                sink.borrow_mut().push((n.to_string(), b.to_vec()));
+                Ok(())
+            })),
+            ..Default::default()
+        };
+        let mut a = WordApp::new(Session::new(doc), services);
+        for (opened, expect) in
+            [("m.docm", "m.docm"), ("t.DOTM", "t.DOTM"), ("t.dotx", "t.dotx"), ("notes.odt", "notes.docx"), ("readme.txt", "readme.docx")]
+        {
+            a.session.path = Some(opened.into());
+            a.run("file.save", json!({})).unwrap();
+            let (name, bytes) = got.borrow_mut().pop().unwrap();
+            assert_eq!(name, expect);
+            let back = wordcraft_engine::io::open_bytes(&name, &bytes).unwrap();
+            let macros = name.to_ascii_lowercase().ends_with('m');
+            for part in ["word/vbaProject.bin", "word/vbaData.xml"] {
+                assert_eq!(back.passthrough.contains_key(part), macros, "{opened}: {part}");
+            }
+        }
+        // Save As with an explicit name is a conversion: a .docx can't hold macros.
+        a.session.path = Some("m.docm".into());
+        a.run("file.saveAs", json!({"path": "m.docx"})).unwrap();
+        let (name, bytes) = got.borrow_mut().pop().unwrap();
+        assert_eq!(name, "m.docx");
+        assert!(!wordcraft_engine::io::open_bytes(&name, &bytes).unwrap().passthrough.contains_key("word/vbaProject.bin"));
+    }
+
+    /// Text boundaries are shown or not as last chosen, from the View tab or File › Options
+    /// (owner, 2026-11-20), and settings from before the option show them.
+    #[test]
+    fn text_boundaries_survive_restart() {
+        let mut first = app();
+        assert!(first.session.view.text_boundaries, "on by default");
+        first.run("view.textBoundaries", json!({"value": false})).unwrap();
+        let saved = serde_json::to_vec(&first.prefs()).unwrap();
+        let mut second = app();
+        second.apply_prefs(serde_json::from_slice(&saved).unwrap());
+        assert!(!second.session.view.text_boundaries);
+        let mut old = app();
+        old.apply_prefs(UiState::from_json(b"{}").unwrap());
+        assert!(old.session.view.text_boundaries, "older settings show them");
+    }
+
+    #[test]
+    fn dark_page_survives_restart() {
+        let mut first = app();
+        assert!(!first.session.view.dark_mode);
+        first.run("view.darkMode", json!({"value": true})).unwrap();
+        let saved = serde_json::to_vec(&first.prefs()).unwrap();
+
+        let mut second = app();
+        second.apply_prefs(serde_json::from_slice(&saved).unwrap());
+        assert!(second.session.view.dark_mode);
+    }
+
+    #[test]
+    fn prefs_without_user_name_keep_default() {
+        let mut a = app();
+        let default = a.session.author.clone();
+        a.apply_prefs(serde_json::from_str(r#"{"dark": true, "backstage": true}"#).unwrap());
+        assert_eq!(a.session.author, default);
+        assert_eq!(a.ui.theme, theme::Appearance::Dark);
+        assert!(!a.ui.backstage);
+    }
+
+    /// #115: the old dark-mode switch migrates to Light/Dark; a saved System stays System, and the
+    /// old key is never written back.
+    #[test]
+    fn interface_theme_migrates_and_survives_a_restart() {
+        use theme::Appearance;
+        for (saved, want) in [(r#"{"dark": false}"#, Appearance::Light), (r#"{"dark": true}"#, Appearance::Dark), ("{}", Appearance::Light)] {
+            let mut a = app();
+            a.apply_prefs(serde_json::from_str(saved).unwrap());
+            assert_eq!(a.ui.theme, want, "{saved}");
+        }
+        let mut a = app();
+        a.run("ui.theme", json!({"value": "System"})).unwrap();
+        let saved = serde_json::to_string(&a.prefs()).unwrap();
+        assert!(saved.contains(r#""theme":"system""#) && !saved.contains(r#""dark":"#), "{saved}");
+        let mut b = app();
+        b.apply_prefs(serde_json::from_str(&saved).unwrap());
+        assert_eq!(b.ui.theme, Appearance::System);
+        // An unknown saved value keeps the rest of the preferences.
+        let odd: UiState = serde_json::from_str(r#"{"theme": "sepia", "tab": "Insert"}"#).unwrap();
+        assert_eq!((odd.theme, odd.tab.as_str()), (Appearance::Light, "Insert"));
+    }
+
+    /// #475, #822: the interface size is kept between runs; junk saved values read as Auto and
+    /// out-of-range ones are clamped, without losing the other preferences.
+    #[test]
+    fn interface_size_survives_a_restart_and_clamps_junk() {
+        let mut a = app();
+        assert_eq!(a.run("ui.interfaceSize", json!({})).unwrap(), json!({"auto": true, "percent": 100}));
+        assert_eq!(a.run("ui.interfaceSize", json!({"percent": 150})).unwrap(), json!({"auto": false, "percent": 150}));
+        let saved = serde_json::to_string(&a.prefs()).unwrap();
+        assert!(saved.contains(r#""uiScale":150"#) && !saved.contains("interfaceSize"), "{saved}");
+        let mut b = app();
+        b.apply_prefs(serde_json::from_str(&saved).unwrap());
+        assert_eq!(b.ui.interface_size.percent(), Some(150));
+        for (raw, want) in [
+            ("1000", Some(300)),
+            ("10", Some(50)),
+            ("-5", Some(50)),
+            ("124.6", Some(125)),
+            (r#""auto""#, None),
+            (r#""big""#, None),
+            ("null", None),
+            ("[1]", None),
+        ] {
+            let ui: UiState = serde_json::from_str(&format!(r#"{{"uiScale": {raw}, "tab": "Insert"}}"#)).unwrap();
+            assert_eq!((ui.interface_size.percent(), ui.tab.as_str()), (want, "Insert"), "{raw}");
+        }
+        assert_eq!(a.run("ui.interfaceSize", json!({"percent": 500})).unwrap()["percent"], 300);
+        assert!(a.run("ui.interfaceSize", json!({"percent": "huge"})).is_err());
+        assert!(a.run("ui.interfaceSize", json!({"percent": null})).is_err());
+        assert_eq!(a.ui.interface_size.percent(), Some(300), "a rejected value keeps the setting");
+        assert_eq!(a.run("ui.interfaceSize", json!({"value": "125%"})).unwrap()["percent"], 125);
+        assert_eq!(a.run("ui.interfaceSize", json!({"value": "Auto"})).unwrap()["auto"], true);
+        let saved = serde_json::to_string(&a.prefs()).unwrap();
+        assert!(saved.contains(r#""uiScale":"auto""#), "{saved}");
+    }
+
+    /// #822: a `ui.json` from before saved `interfaceSize` on top of the display scale. Its
+    /// default, 100, becomes Auto (the same size as before); a size picked on purpose becomes the
+    /// absolute size it drew at, once the first frame says the display's scale: 125 % on a 2×
+    /// display drew at 250 % and stays there. A valid `uiScale` beside it wins.
+    #[test]
+    fn interface_size_from_before_822_migrates() {
+        let frame = |a: &mut WordApp, native: f32| {
+            let ctx = egui::Context::default();
+            let mut input = egui::RawInput::default();
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(native);
+            ctx.run_ui(input, |ui| a.logic(ui.ctx())).drop_without_applying_deltas();
+        };
+        for (json, native, want) in [
+            (r#"{"interfaceSize": 100}"#, 2.0, None),
+            (r#"{"interfaceSize": 100.2}"#, 2.0, None),
+            (r#"{"interfaceSize": "big"}"#, 2.0, None),
+            (r#"{"interfaceSize": 125}"#, 2.0, Some(250)),
+            (r#"{"interfaceSize": 150}"#, 1.0, Some(150)),
+            (r#"{"interfaceSize": 80}"#, 1.5, Some(120)),
+            (r#"{"interfaceSize": 200}"#, 2.0, Some(300)),
+            (r#"{"interfaceSize": 80}"#, 0.5, Some(50)),
+            (r#"{"interfaceSize": 150, "uiScale": 90}"#, 2.0, Some(90)),
+            (r#"{"interfaceSize": 150, "uiScale": "junk"}"#, 2.0, Some(300)),
+        ] {
+            let mut a = app();
+            a.apply_prefs(serde_json::from_str(json).unwrap());
+            frame(&mut a, native);
+            assert_eq!(a.ui.interface_size.percent(), want, "{json} on a {native}× display");
+            assert!(!serde_json::to_string(&a.prefs()).unwrap().contains("interfaceSize"), "{json}");
+        }
+        // Converted once: a later move to another display keeps the absolute size.
+        let mut a = app();
+        a.apply_prefs(serde_json::from_str(r#"{"interfaceSize": 125}"#).unwrap());
+        frame(&mut a, 2.0);
+        frame(&mut a, 1.0);
+        assert_eq!(a.ui.interface_size.percent(), Some(250));
+        // A size the user picks before the first frame isn't overwritten by the old one.
+        let mut a = app();
+        a.apply_prefs(serde_json::from_str(r#"{"interfaceSize": 125}"#).unwrap());
+        a.run("ui.interfaceSize", json!({"percent": 100})).unwrap();
+        frame(&mut a, 2.0);
+        assert_eq!(a.ui.interface_size.percent(), Some(100));
+    }
+
+    /// #822: on a display the system reports at 200 % (a 1080p screen under a bare window manager,
+    /// where winit guesses the scale from the monitor's DPI), "100%" draws at a true 100 %: one
+    /// screen pixel per point. Auto keeps the display's scale and says what it draws at. Document
+    /// zoom is a separate setting.
+    #[test]
+    fn interface_size_is_absolute_and_auto_keeps_the_system_scale() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        let doc_zoom = a.session.view.zoom;
+        let frame = |a: &mut WordApp, native: f32| {
+            let mut input = egui::RawInput::default();
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(native);
+            ctx.run_ui(input, |ui| a.logic(ui.ctx())).drop_without_applying_deltas();
+        };
+        let ppp = |a: &mut WordApp, native: f32| {
+            // The new factor applies from the next pass.
+            frame(a, native);
+            frame(a, native);
+            ctx.pixels_per_point()
+        };
+        assert_eq!(ppp(&mut a, 2.0), 2.0, "Auto keeps the display's scale");
+        assert_eq!(a.run("ui.interfaceSize", json!({})).unwrap(), json!({"auto": true, "percent": 200}));
+        a.run("ui.interfaceSize", json!({"percent": 100})).unwrap();
+        assert_eq!(ppp(&mut a, 2.0), 1.0, "100% is one screen pixel per point on a 2× display");
+        for native in [1.0, 1.25, 1.5, 2.0, 3.0] {
+            for pct in [75u16, 100, 150, 200, 300] {
+                a.run("ui.interfaceSize", json!({"percent": pct})).unwrap();
+                let got = ppp(&mut a, native);
+                assert!((got - f32::from(pct) / 100.0).abs() < 1e-4, "{pct}% on a {native}× display drew at {got}");
+                assert_eq!(a.run("ui.interfaceSize", json!({})).unwrap()["percent"], pct, "{pct}% on a {native}× display");
+            }
+        }
+        a.run("ui.interfaceSize", json!({"value": "auto"})).unwrap();
+        assert_eq!(ppp(&mut a, 1.5), 1.5);
+        assert_eq!(a.session.view.zoom, doc_zoom, "document zoom is a separate setting");
+    }
+
+    /// #822: a display scale egui doesn't know or that is nonsense counts as 1×.
+    #[test]
+    fn interface_size_survives_an_unusable_display_scale() {
+        use theme::InterfaceSize;
+        let size = InterfaceSize::from_percent(125.0).unwrap();
+        for native in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -2.0] {
+            assert_eq!((size.zoom_factor(native), size.drawn_percent(native)), (1.25, 125), "{native}");
+            assert_eq!((InterfaceSize::AUTO.zoom_factor(native), InterfaceSize::AUTO.drawn_percent(native)), (1.0, 100), "{native}");
+        }
+        assert_eq!(InterfaceSize::AUTO.drawn_percent(f32::MAX), u16::MAX);
+    }
+
+    /// Report a problem opens the form in a new tab, with the version filled in, and works with no
+    /// document open.
+    #[test]
+    fn report_a_problem_opens_the_form() {
+        let mut a = app();
+        a.start_screen();
+        let v = a.run("ui.reportProblem", json!({})).unwrap();
+        let url = a.canvas.open_url.take().unwrap();
+        assert_eq!(v["url"], json!(url));
+        assert!(url.contains(env!("CARGO_PKG_VERSION")), "{url}");
+    }
+
+    /// The band's colour and Thai motif: set and read by command, refused when unknown, saved in
+    /// `ui.json`, and given to the theme for drawing.
+    #[test]
+    fn band_colour_and_motif_are_settings() {
+        let mut a = app();
+        assert_eq!(a.run("ui.bandColor", json!({})).unwrap()["color"], "navy");
+        assert_eq!(a.run("ui.bandMotif", json!({})).unwrap()["motif"], "none");
+        assert!(a.run("ui.bandColor", json!({"value": "pink"})).is_err());
+        assert!(a.run("ui.bandMotif", json!({"value": "dragons"})).is_err());
+        assert_eq!(a.run("ui.bandColor", json!({"value": "Maroon"})).unwrap()["color"], "maroon");
+        assert_eq!(a.run("ui.bandMotif", json!({"value": "prajamYam"})).unwrap()["motif"], "prajamYam");
+        let saved = serde_json::to_value(&a.ui).unwrap();
+        assert_eq!((&saved["bandColor"], &saved["bandMotif"]), (&json!("maroon"), &json!("prajamYam")));
+        let back: UiState = serde_json::from_value(json!({"bandColor": "plum", "bandMotif": "junk"})).unwrap();
+        assert_eq!((back.band_color, back.band_motif), (theme::BandColor::Plum, theme::BandMotif::None));
+        let ctx = egui::Context::default();
+        a.logic(&ctx);
+        assert_eq!(theme::band(&ctx), (theme::BandColor::Maroon, theme::BandMotif::PrajamYam));
+    }
+
+    /// #115: System follows the OS appearance (light when unknown); the manual choices ignore it.
+    #[test]
+    fn interface_theme_resolves_against_the_os_appearance() {
+        use egui::Theme::{Dark, Light};
+        use theme::Appearance;
+        let cases = [(Appearance::System, None, false), (Appearance::System, Some(Light), false), (Appearance::System, Some(Dark), true)];
+        for (setting, os, dark) in cases.into_iter().chain([(Appearance::Light, Some(Dark), false), (Appearance::Dark, Some(Light), true)]) {
+            assert_eq!(setting.is_dark(os), dark, "{setting:?} with the OS at {os:?}");
+        }
+        let mut a = app();
+        assert!(a.run("ui.theme", json!({"value": "purple"})).is_err());
+        assert_eq!(a.run("ui.theme", json!({"value": "dark"})).unwrap()["theme"], "dark");
+        assert_eq!(a.run("ui.dark", json!({})).unwrap()["theme"], "light", "ui.dark toggles the manual choice");
+        assert_eq!(a.run("ui.theme", json!({})).unwrap()["theme"], "light");
+    }
+
+    /// One app frame with the OS appearance egui reports; returns the window commands it sent.
+    fn theme_frame(ctx: &egui::Context, a: &mut WordApp, os: Option<egui::Theme>) -> Vec<egui::ViewportCommand> {
+        let input = egui::RawInput { system_theme: os, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| a.logic(ui.ctx()));
+        let commands = out.viewport_output.remove(&egui::ViewportId::ROOT).map(|v| v.commands).unwrap_or_default();
+        out.drop_without_applying_deltas();
+        commands
+    }
+
+    /// #980: F11 and View › Full Screen (`view.fullScreen`) take the window to full screen; a
+    /// second F11 or Escape brings it back.
+    #[test]
+    fn f11_and_escape_toggle_full_screen() {
+        use egui::ViewportCommand::Fullscreen;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app(),
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        // Run frames and return the full-screen requests the window got.
+        let sent = |h: &mut egui_kittest::Harness<WordApp>| {
+            let mut out = Vec::new();
+            for _ in 0..2 {
+                h.step();
+                out.extend(h.output().viewport_output.values().flat_map(|v| v.commands.iter()).filter(|c| matches!(c, Fullscreen(_))).cloned());
+            }
+            out
+        };
+        assert_eq!(sent(&mut h), vec![], "a normal window to start with");
+        h.event(key(egui::Key::F11));
+        assert_eq!(sent(&mut h), vec![Fullscreen(true)], "F11");
+        assert!(h.state().session.view.full_screen);
+        h.event(key(egui::Key::F11));
+        assert_eq!(sent(&mut h), vec![Fullscreen(false)], "F11 again");
+        assert!(!h.state().session.view.full_screen);
+        // The command (ribbon, command search, agents), then Escape.
+        assert_eq!(h.state_mut().run("view.fullScreen", json!({})).unwrap(), json!({"value": true}));
+        assert_eq!(sent(&mut h), vec![Fullscreen(true)], "the command");
+        h.event(key(egui::Key::Escape));
+        assert_eq!(sent(&mut h), vec![Fullscreen(false)], "Escape");
+        // Escape in a normal window doesn't touch the window.
+        h.event(key(egui::Key::Escape));
+        assert_eq!(sent(&mut h), vec![]);
+        // Escape closing a dialog leaves full screen alone.
+        h.state_mut().run("view.fullScreen", json!({"value": true})).unwrap();
+        h.state_mut().run("ui.dialog", json!({"name": "zoom"})).unwrap();
+        assert_eq!(sent(&mut h), vec![Fullscreen(true)]);
+        h.event(key(egui::Key::Escape));
+        assert_eq!(sent(&mut h), vec![]);
+        assert!(h.state().dialog.is_none(), "Escape closed the dialog");
+        assert!(h.state().session.view.full_screen, "and only that");
+    }
+
+    /// #980: in full screen, Escape with text selected collapses the selection (as in a normal
+    /// window) and leaves full screen alone; the next Escape, with nothing selected, leaves it.
+    #[test]
+    fn escape_collapses_a_selection_before_leaving_full_screen() {
+        use egui::ViewportCommand::Fullscreen;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app(),
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let sent = |h: &mut egui_kittest::Harness<WordApp>| {
+            let mut out = Vec::new();
+            for _ in 0..2 {
+                h.step();
+                out.extend(h.output().viewport_output.values().flat_map(|v| v.commands.iter()).filter(|c| matches!(c, Fullscreen(_))).cloned());
+            }
+            out
+        };
+        h.state_mut().canvas.focused = true;
+        h.state_mut().run("text.insert", json!({"text": "Hello world"})).unwrap();
+        h.state_mut().run("select.all", json!({})).unwrap();
+        h.state_mut().run("view.fullScreen", json!({"value": true})).unwrap();
+        assert_eq!(sent(&mut h), vec![Fullscreen(true)]);
+        assert!(!h.state().session.sel.is_collapsed());
+        h.event(esc.clone());
+        assert_eq!(sent(&mut h), vec![], "Escape with a selection stays in full screen");
+        assert!(h.state().session.sel.is_collapsed(), "and collapses the selection");
+        assert!(h.state().session.view.full_screen);
+        h.event(esc);
+        assert_eq!(sent(&mut h), vec![Fullscreen(false)], "Escape with nothing selected leaves");
+        assert!(!h.state().session.view.full_screen);
+    }
+
+    /// #980: the window leaving full screen by other means (the window manager, the macOS title
+    /// bar button) turns View › Full Screen off, and entering it turns it on.
+    #[test]
+    fn full_screen_follows_the_window() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        let frame = |a: &mut WordApp, fullscreen: Option<bool>| {
+            let mut input = egui::RawInput::default();
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().fullscreen = fullscreen;
+            let mut out = ctx.run_ui(input, |ui| a.sync_full_screen(ui.ctx()));
+            let sent = out.viewport_output.remove(&egui::ViewportId::ROOT).map(|v| v.commands).unwrap_or_default();
+            out.drop_without_applying_deltas();
+            sent.into_iter().filter(|c| matches!(c, egui::ViewportCommand::Fullscreen(_))).collect::<Vec<_>>()
+        };
+        assert!(frame(&mut a, Some(false)).is_empty());
+        let sent = frame(&mut a, Some(true));
+        assert!(sent.is_empty(), "the window went full screen: nothing to ask: {sent:?}");
+        assert!(a.session.view.full_screen);
+        assert!(frame(&mut a, Some(false)).is_empty());
+        assert!(!a.session.view.full_screen, "and came back");
+        // Asked for: sent once; the window is slow to report it, which doesn't undo the request.
+        a.run("view.fullScreen", json!({})).unwrap();
+        assert_eq!(frame(&mut a, Some(false)), vec![egui::ViewportCommand::Fullscreen(true)]);
+        assert!(frame(&mut a, Some(false)).is_empty());
+        assert!(a.session.view.full_screen);
+        assert!(frame(&mut a, Some(true)).is_empty());
+        assert!(a.session.view.full_screen);
+    }
+
+    /// #311: with System, egui's theme preference stays System, so the native window is never
+    /// pinned to a concrete appearance (macOS would stop reporting OS changes), and our palette
+    /// follows each OS appearance egui reports.
+    #[test]
+    fn system_theme_follows_the_os_without_pinning_the_window() {
+        use egui::{SystemTheme, Theme, ThemePreference, ViewportCommand};
+        let ctx = egui::Context::default();
+        let mut a = app();
+        a.run("ui.theme", json!({"value": "system"})).unwrap();
+        let mut sent = Vec::new();
+        for (os, dark) in [(Some(Theme::Light), false), (Some(Theme::Dark), true), (Some(Theme::Light), false), (None, false)] {
+            sent.extend(theme_frame(&ctx, &mut a, os));
+            assert_eq!(ctx.options(|o| o.theme_preference), ThemePreference::System, "OS at {os:?}");
+            let want = if dark { theme::Tokens::dark() } else { theme::Tokens::light() };
+            assert_eq!(theme::Tokens::get(&ctx).dark, dark, "OS at {os:?}");
+            // Our palette, not egui's default style for that theme.
+            assert_eq!(ctx.global_style().visuals.panel_fill, want.ribbon, "OS at {os:?}");
+            assert_eq!(a.ui_is_dark(), dark, "OS at {os:?}");
+        }
+        assert!(sent.contains(&ViewportCommand::SetTheme(SystemTheme::SystemDefault)), "{sent:?}");
+        assert!(!sent.iter().any(|c| matches!(c, ViewportCommand::SetTheme(SystemTheme::Light | SystemTheme::Dark))), "{sent:?}");
+        // A manual choice pins the window, whatever the OS says.
+        a.run("ui.theme", json!({"value": "dark"})).unwrap();
+        let sent = theme_frame(&ctx, &mut a, Some(Theme::Light));
+        assert!(sent.contains(&ViewportCommand::SetTheme(SystemTheme::Dark)), "{sent:?}");
+        assert!(theme::Tokens::get(&ctx).dark);
+    }
+
+    /// #312: Dark page darkens only the pages; the interface keeps following its own setting.
+    #[test]
+    fn dark_page_leaves_the_interface_theme_alone() {
+        use egui::Theme::{Dark, Light};
+        for (setting, os, dark) in [
+            ("system", Some(Light), false),
+            ("system", None, false),
+            ("light", Some(Dark), false),
+            ("system", Some(Dark), true),
+            ("dark", Some(Light), true),
+        ] {
+            let ctx = egui::Context::default();
+            let mut a = app();
+            a.run("ui.theme", json!({"value": setting})).unwrap();
+            a.run("view.darkMode", json!({"value": true})).unwrap();
+            theme_frame(&ctx, &mut a, os);
+            assert!(a.session.view.dark_mode, "{setting} with the OS at {os:?}");
+            assert_eq!(theme::Tokens::get(&ctx).dark, dark, "{setting} with the OS at {os:?}");
+            assert_eq!(a.run("ui.theme", json!({})).unwrap()["dark"], dark, "{setting} with the OS at {os:?}");
+        }
+    }
+
+    #[test]
+    fn word_count_setting_survives_a_restart() {
+        let mut a = app();
+        a.session.run("review.wordCount", &json!({"includeTextBoxes": false})).unwrap();
+        let saved = serde_json::to_string(&a.prefs()).unwrap();
+        assert!(saved.contains(r#""editing":{"countNotes":false,"#), "{saved}");
+        let mut b = app();
+        b.apply_prefs(serde_json::from_str(&saved).unwrap());
+        assert!(!b.session.prefs.count_notes);
+    }
+
+    #[test]
+    fn prefs_without_editing_keep_its_defaults() {
+        let mut a = app();
+        a.apply_prefs(serde_json::from_str(r#"{"tab": "Insert", "dark": true}"#).unwrap());
+        // The tab is not restored (Word opens on Home), but forcing it costs nothing else.
+        assert_eq!((a.ui.tab.as_str(), a.ui.theme), (DEFAULT_TAB, theme::Appearance::Dark));
+        assert!(a.session.prefs.count_notes, "text boxes and notes count by default");
+    }
+
+    /// Word opens on Home every launch, so the tab `ui.json` holds is not restored; the rest of the
+    /// preferences come back as saved.
+    #[test]
+    fn startup_opens_on_home_not_the_saved_tab() {
+        let mut a = app();
+        a.ui.tab = "Review".into();
+        a.ui.theme = theme::Appearance::Dark;
+        let saved = serde_json::to_string(&a.prefs()).unwrap();
+        assert!(saved.contains(r#""tab":"Review""#), "{saved}");
+        let mut b = app();
+        b.apply_prefs(serde_json::from_str(&saved).unwrap());
+        assert_eq!(b.ui.tab, DEFAULT_TAB, "the saved tab is not restored");
+        assert_eq!(b.ui.theme, theme::Appearance::Dark, "the other preferences are");
+    }
+
+    /// Going File and back to the editor returns to the tab that was showing, contextual tabs
+    /// included (Word behaves the same way).
+    #[test]
+    fn going_to_file_and_back_keeps_the_tab() {
+        let mut a = app();
+        a.ui_command("ui.tab", &json!({"tab": "Table Design"})).unwrap().unwrap();
+        a.ui_command("ui.tab", &json!({"tab": "File"})).unwrap().unwrap();
+        assert!(a.ui.backstage, "File opens Backstage, leaving the tab alone");
+        a.ui_command("ui.tab", &json!({"tab": "Table Design"})).unwrap().unwrap();
+        assert!(!a.ui.backstage && a.ui.tab == "Table Design");
+    }
+
+    fn png_bytes(c: [u8; 4]) -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(20, 10, |_, _| image::Rgba(c));
+        let mut b = Vec::new();
+        image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png).unwrap();
+        b
+    }
+
+    fn insert_picture(a: &mut WordApp, c: [u8; 4]) {
+        let data = wordcraft_engine::cmd::insert::base64_encode(&png_bytes(c));
+        a.session.run("insert.picture", &json!({"data": data})).unwrap();
+    }
+
+    fn object_count(a: &mut WordApp) -> usize {
+        a.session.run("arrange.selectionPane", &json!({})).unwrap().as_array().map(|x| x.len()).unwrap_or(0)
+    }
+
+    /// #965: a picture or icon the person inserts is selected, with handles, as in Word; one a
+    /// script inserts (control channel, MCP bridge) leaves the caret after it, and typing keeps it.
+    #[test]
+    fn inserted_picture_is_selected_for_the_user_not_for_scripts() {
+        let data = wordcraft_engine::cmd::insert::base64_encode(&png_bytes([200, 30, 30, 255]));
+        for (id, params) in [("insert.picture", json!({"data": data})), ("insert.icon", json!({"id": "sun"}))] {
+            let mut a = app();
+            a.run(id, params.clone()).unwrap();
+            assert!(crate::objects::selected(&a).is_some(), "{id}: the person's picture is selected");
+            let mut a = app();
+            a.execute(id, params).unwrap();
+            assert!(a.session.sel.is_collapsed() && crate::objects::selected(&a).is_none(), "{id}: a script gets the caret after it");
+            a.execute("text.newParagraph", json!({})).unwrap();
+            a.execute("text.insert", json!({"text": "cap"})).unwrap();
+            assert_eq!(object_count(&mut a), 1, "{id}");
+        }
+    }
+
+    /// A picture pasted in the browser lands only when the page is the edit target (#1349);
+    /// dropped or opened files always land.
+    #[test]
+    fn pasted_picture_inserts_only_when_the_page_is_the_edit_target() {
+        let mut a = app();
+        let q: Inbox = Inbox::default();
+        a.services.pasted = Some(q.clone());
+        let push = |a: &mut WordApp, c| {
+            // Collapse after the last picture so an insertion adds one instead of replacing it.
+            a.session.run("select.collapse", &json!({"end": true})).unwrap();
+            q.lock().unwrap().push(("pasted.png".into(), png_bytes(c)));
+        };
+        // The page has focus: inserted once.
+        a.canvas.focused = true;
+        push(&mut a, [200, 30, 30, 255]);
+        a.drain_pasted();
+        assert_eq!(object_count(&mut a), 1);
+        assert!(q.lock().unwrap().is_empty(), "the queue is drained, so no second insertion");
+        a.drain_pasted();
+        assert_eq!(object_count(&mut a), 1);
+        // A dialog is open.
+        a.run("ui.dialog", json!({"name": "find"})).unwrap();
+        assert!(a.dialog.is_some());
+        push(&mut a, [1, 2, 3, 255]);
+        a.drain_pasted();
+        assert_eq!(object_count(&mut a), 1);
+        a.dialog = None;
+        // The Backstage is open.
+        a.ui.backstage = true;
+        push(&mut a, [1, 2, 3, 255]);
+        a.drain_pasted();
+        assert_eq!(object_count(&mut a), 1);
+        assert!(q.lock().unwrap().is_empty(), "ignored pictures are dropped, not kept for later");
+        a.ui.backstage = false;
+        // A dropped file still inserts with the page unfocused.
+        a.canvas.focused = false;
+        a.session.run("select.collapse", &json!({"end": true})).unwrap();
+        a.services.inbox = Some(Inbox::default());
+        a.services.inbox.as_ref().unwrap().lock().unwrap().push(("drop.png".into(), png_bytes([5, 5, 5, 255])));
+        a.drain_inbox();
+        assert_eq!(object_count(&mut a), 2);
+    }
+
+    /// A file that arrives while the start screen shows (a draft reopened from the page's address)
+    /// opens, closes the start screen and leaves a document open.
+    #[test]
+    fn a_file_arriving_on_the_start_screen_opens_a_document() {
+        let mut a = app();
+        a.ui.language = "en".into();
+        a.services.browser_recovery = Some(BrowserRecoveryServices {
+            status: Box::new(|| "Recovery ready on this device"),
+            has_drafts: Box::new(|| false),
+            fragile: Box::new(|| false),
+            open_draft: Box::new(|| None),
+            manage: Box::new(|| {}),
+            drafts: Box::new(|_| Some(Vec::new())),
+            act: Box::new(|_, _| {}),
+        });
+        assert!(a.start_screen());
+        assert!(!a.has_document());
+        let doc = wordcraft_doc::Document::from_text("Reopened from a draft");
+        let bytes = wordcraft_engine::io::save_bytes("recovered.json", &doc).unwrap();
+        a.services.inbox = Some(Inbox::default());
+        a.services.inbox.as_ref().unwrap().lock().unwrap().push(("Recovered-test.json".into(), bytes));
+        a.drain_inbox();
+        assert!(a.has_document(), "the start screen gives way to the document");
+        assert!(!a.ui.backstage);
+        assert!(a.session.doc.plain_text(wordcraft_doc::StoryRef::Body).contains("Reopened from a draft"));
+    }
+
+    fn paste_harness(a: WordApp) -> egui_kittest::Harness<'static, WordApp> {
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        h
+    }
+
+    /// Through the real frame loop (#1349): a paste onto the focused page inserts once; the
+    /// focused page must not look like a text field to the guard.
+    #[test]
+    fn a_paste_onto_the_focused_page_inserts_one_picture() {
+        let mut a = app();
+        let q: Inbox = Inbox::default();
+        a.services.pasted = Some(q.clone());
+        let mut h = paste_harness(a);
+        assert!(h.state().canvas.focused);
+        q.lock().unwrap().push(("pasted.png".into(), png_bytes([9, 9, 9, 255])));
+        h.step();
+        assert_eq!(object_count(h.state_mut()), 1);
+        h.step();
+        assert_eq!(object_count(h.state_mut()), 1, "once");
+    }
+
+    /// A real text field with focus (the Find box) takes the input: the picture is dropped.
+    #[test]
+    fn a_paste_with_the_find_dialog_open_is_ignored() {
+        let mut a = app();
+        let q: Inbox = Inbox::default();
+        a.services.pasted = Some(q.clone());
+        a.run("ui.dialog", json!({"name": "find"})).unwrap();
+        let mut h = paste_harness(a);
+        h.ctx.memory_mut(|m| m.request_focus(egui::Id::new("find_what")));
+        h.step();
+        h.step();
+        assert!(!h.state().canvas.focused);
+        q.lock().unwrap().push(("pasted.png".into(), png_bytes([9, 9, 9, 255])));
+        h.step();
+        assert_eq!(object_count(h.state_mut()), 0);
+        assert!(q.lock().unwrap().is_empty());
+    }
+
+    /// A text field outside any dialog (the Navigation pane's search) with focus takes the input:
+    /// the page is not focused, and the picture is dropped (#1349).
+    #[test]
+    fn a_paste_with_a_pane_text_field_focused_is_ignored() {
+        let mut a = app();
+        let q: Inbox = Inbox::default();
+        a.services.pasted = Some(q.clone());
+        a.run("view.navigationPane", json!({"value": true})).unwrap();
+        let mut h = paste_harness(a);
+        // Focus the search box for real (as Ctrl+F does), once the page has settled.
+        h.state_mut().canvas.want_focus = false;
+        h.state_mut().nav_search_focus = true;
+        h.step();
+        h.step();
+        let app = h.state();
+        assert!(app.dialog.is_none() && !app.ui.backstage, "no dialog, no Backstage");
+        assert!(!app.canvas.focused, "the search box has the focus, not the page");
+        q.lock().unwrap().push(("pasted.png".into(), png_bytes([9, 9, 9, 255])));
+        h.step();
+        assert_eq!(object_count(h.state_mut()), 0);
+        assert!(q.lock().unwrap().is_empty());
+    }
+
+    /// A pending Change Picture replaces the selected image instead of inserting (#147).
+    #[test]
+    fn change_picture_replaces_instead_of_inserting() {
+        let mut a = app();
+        a.services.inbox = Some(std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+        insert_picture(&mut a, [200, 30, 30, 255]);
+        assert_eq!(object_count(&mut a), 1);
+        let before = a.selected_picture_media().unwrap();
+        a.change_picture_target = a.selected_picture_media();
+        a.services.inbox.as_ref().unwrap().lock().unwrap().push(("new.png".into(), png_bytes([30, 200, 30, 255])));
+        a.drain_inbox();
+        assert_eq!(object_count(&mut a), 1);
+        assert_ne!(a.selected_picture_media().unwrap(), before);
+        assert!(a.change_picture_target.is_none());
+    }
+
+    /// Several images dropped together all stay in the document (#1592).
+    #[test]
+    fn several_dropped_images_are_all_inserted() {
+        let mut a = app();
+        a.services.inbox = Some(std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+        {
+            let mut q = a.services.inbox.as_ref().unwrap().lock().unwrap();
+            q.push(("a.png".into(), png_bytes([200, 30, 30, 255])));
+            q.push(("b.png".into(), png_bytes([30, 200, 30, 255])));
+        }
+        a.drain_inbox();
+        assert_eq!(object_count(&mut a), 2);
+    }
+
+    /// With a Drawing Canvas selected, every image of the drop goes into it (#1592).
+    #[test]
+    fn several_dropped_images_all_join_a_selected_canvas() {
+        let mut a = app();
+        a.services.inbox = Some(std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+        a.session.run("insert.canvas", &json!({})).unwrap();
+        {
+            let mut q = a.services.inbox.as_ref().unwrap().lock().unwrap();
+            q.push(("a.png".into(), png_bytes([200, 30, 30, 255])));
+            q.push(("b.png".into(), png_bytes([30, 200, 30, 255])));
+        }
+        a.drain_inbox();
+        let members = a.session.run("canvas.member", &json!({})).unwrap();
+        assert_eq!(members["members"].as_array().map(|m| m.len()), Some(2));
+    }
+
+    /// Without a pending change, inbox images insert; stale targets clear on selection change.
+    #[test]
+    fn insert_without_pending_adds_and_stale_target_clears() {
+        let mut a = app();
+        a.services.inbox = Some(std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+        insert_picture(&mut a, [200, 30, 30, 255]);
+        a.session.run("select.collapse", &json!({"end": true})).unwrap();
+        a.services.inbox.as_ref().unwrap().lock().unwrap().push(("second.png".into(), png_bytes([30, 30, 200, 255])));
+        a.drain_inbox();
+        assert_eq!(object_count(&mut a), 2);
+        // Stale target (another picture's key) clears instead of replacing the new selection.
+        a.change_picture_target = Some("m0000-gone.png".into());
+        a.clear_stale_change_picture();
+        assert!(a.change_picture_target.is_none());
+    }
+
+    /// Save as Picture (owner, 2026-11-20): on the web the selected picture's own bytes download as
+    /// "Picture.png"; on the desktop the picked path gets them. Nothing selected is an error.
+    #[test]
+    fn save_as_picture_downloads_or_writes_the_picture() {
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, Vec<u8>)>::new()));
+        let mut a = app();
+        assert!(a.run("ui.savePicture", json!({})).is_err());
+        insert_picture(&mut a, [200, 30, 30, 255]);
+        let (_, held) = wordcraft_engine::cmd::objects::selected_picture_file(&a.session).unwrap();
+        let sink = got.clone();
+        a.services.download = Some(Box::new(move |name: &str, bytes: &[u8]| {
+            sink.borrow_mut().push((name.to_string(), bytes.to_vec()));
+            Ok(())
+        }));
+        a.run("ui.savePicture", json!({})).unwrap();
+        assert_eq!(got.borrow().first().map(|(n, b)| (n.as_str(), b.as_slice())), Some(("Picture.png", held.as_slice())));
+        // Desktop: the picked path.
+        let dir = std::env::temp_dir().join(format!("khiankrub-ui-save-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("saved.png").to_string_lossy().to_string();
+        a.services.download = None;
+        let picked = target.clone();
+        a.services.pick_save = Some(Box::new(move |_| Some(picked.clone())));
+        a.run("ui.savePicture", json!({})).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), held.as_slice());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `ui.changePicture` needs a selected picture; cancelling the picker clears the target.
+    #[test]
+    fn change_picture_guards_and_cancel_clears() {
+        let mut a = app();
+        assert!(a.run("ui.changePicture", json!({})).is_err());
+        assert!(a.change_picture_target.is_none());
+        insert_picture(&mut a, [200, 30, 30, 255]);
+        // No pickers in tests, so the picker "cancels" and the target clears.
+        assert!(a.run("ui.changePicture", json!({})).is_ok());
+        assert!(a.change_picture_target.is_none());
+    }
+
+    /// Any unrelated action cancels a pending Change Picture (#147 web-picker cancel case).
+    #[test]
+    fn unrelated_command_clears_change_picture_target() {
+        let mut a = app();
+        insert_picture(&mut a, [200, 30, 30, 255]);
+        a.change_picture_target = a.selected_picture_media();
+        assert!(a.change_picture_target.is_some());
+        let _ = a.run("format.bold", json!({}));
+        assert!(a.change_picture_target.is_none());
+    }
+
+    fn dialog_name(a: &WordApp) -> Option<&'static str> {
+        a.dialog.as_ref().map(dialogs::Dialog::name)
+    }
+
+    /// #778: Edit Recipient List shows every record with the list's filter and sort, and its
+    /// Filter and Sort section maps to `mailings.filterRecipients`.
+    #[test]
+    fn recipient_list_dialog_carries_the_filter() {
+        let mut a = app();
+        a.run("mailings.recipients", json!({"csv": "Name,City\nAda,London\nAlan,Wilmslow\nGrace,London"})).unwrap();
+        a.run(
+            "mailings.filterRecipients",
+            json!({"rules": [{"field": "City", "op": "equal", "value": "London"}], "sort": [{"field": "Name", "descending": true}]}),
+        )
+        .unwrap();
+        a.run("mailings.editRecipients", json!({})).unwrap();
+        let Some(dialogs::Dialog::RecipientList { rows, filter, .. }) = &a.dialog else { panic!() };
+        assert_eq!(rows.len(), 3, "every record, not only the filtered ones");
+        assert!(filter.open);
+        let params = filter.params();
+        assert_eq!(params["rules"], json!([{"field": "City", "op": "equal", "value": "London", "join": "and"}]));
+        assert_eq!(params["sort"], json!([{"field": "Name", "descending": true}]));
+        // Applying the dialog's filter to a reloaded list gives the same records.
+        a.run("mailings.recipients", json!({"csv": "Name,City\nAda,London\nAlan,Wilmslow\nGrace,London"})).unwrap();
+        a.run("mailings.filterRecipients", params).unwrap();
+        let names: Vec<&str> = a.session.merge.rows.iter().map(|r| r[0].as_str()).collect();
+        assert_eq!(names, ["Grace", "Ada"]);
+        assert!(open_filters("recipients")[0].1.contains(&"xls"));
+    }
+
+    /// #240: Select Recipients needs data, so clicking it opens the recipient list instead of
+    /// reporting missing parameters; scripts and agents still get the error.
+    #[test]
+    fn select_recipients_opens_the_recipient_list() {
+        let mut a = app();
+        let r = a.run("mailings.recipients", json!({})).unwrap();
+        assert_eq!(r, json!({"pending": "recipientList"}));
+        assert_eq!(dialog_name(&a), Some("recipientList"));
+        assert!(a.status_msg.is_none(), "no error in the status bar: {:?}", a.status_msg);
+        let Some(dialogs::Dialog::RecipientList { fields, rows, .. }) = &a.dialog else { panic!() };
+        assert_eq!(fields.len(), dialogs::NEW_LIST_FIELDS.len());
+        assert_eq!(rows.len(), 1, "a new list starts with one empty entry");
+        // Edit Recipient List opens the same dialog, showing the current list.
+        a.dialog = None;
+        a.run("mailings.recipients", json!({"csv": "Name,City\nAda,London"})).unwrap();
+        a.run("mailings.editRecipients", json!({})).unwrap();
+        let Some(dialogs::Dialog::RecipientList { fields, rows, .. }) = &a.dialog else { panic!() };
+        assert_eq!((fields.clone(), rows.clone()), (vec!["Name".to_string(), "City".into()], vec![vec!["Ada".to_string(), "London".into()]]));
+        // Type a New List… always starts fresh.
+        a.run("ui.dialog", json!({"name": "newRecipientList"})).unwrap();
+        let Some(dialogs::Dialog::RecipientList { fields, .. }) = &a.dialog else { panic!() };
+        assert_eq!(fields[0], dialogs::NEW_LIST_FIELDS[0]);
+        // Insert Merge Field without a field opens its dialog too.
+        assert_eq!(a.run("mailings.insertField", json!({})).unwrap(), json!({"pending": "insertMergeField"}));
+        // Programmatic calls never open dialogs.
+        let mut b = app();
+        assert!(b.execute("mailings.recipients", json!({})).is_err());
+        assert!(b.dialog.is_none());
+    }
+
+    /// #339: Ctrl+F9 opens the Field dialog (#321) and Edit Field… shows the selected field's code;
+    /// scripts and agents get an error instead of a dialog.
+    #[test]
+    fn field_code_dialogs_open_for_users_only() {
+        let mut a = app();
+        assert_eq!(a.run("insert.field", json!({})).unwrap(), json!({"pending": "field"}));
+        a.dialog = None;
+        a.run("insert.field", json!({"instr": "PAGE"})).unwrap();
+        a.run("caret.docStart", json!({})).unwrap();
+        assert_eq!(a.run("fields.setCode", json!({})).unwrap(), json!({"pending": "editFieldCode"}));
+        let Some(dialogs::Dialog::FieldCode { code, edit: true, .. }) = &a.dialog else { panic!("{:?}", a.dialog) };
+        assert_eq!(code, "PAGE");
+        let mut b = app();
+        assert!(b.execute("insert.field", json!({})).is_err());
+        assert!(b.execute("fields.setCode", json!({})).is_err());
+        assert!(b.dialog.is_none());
+    }
+
+    /// Rules › If…Then…Else… asks for its condition and inserts the IF field it describes; Next
+    /// Record has nothing to ask. Match Fields and Check for Errors show what they found.
+    #[test]
+    fn merge_rules_and_reports_open_dialogs() {
+        let mut a = app();
+        a.run("mailings.recipients", json!({"csv": "First Name,City\nAda,London"})).unwrap();
+        assert_eq!(a.run("mailings.rules", json!({"rule": "IF"})).unwrap(), json!({"pending": "ruleIf"}));
+        let Some(mut d) = a.dialog.take() else { panic!("no dialog") };
+        let dialogs::Dialog::MergeRule { field, value, then, els, .. } = &mut d else { panic!("{d:?}") };
+        assert_eq!(field, "First Name", "the list's first field is picked");
+        (*field, *value, *then, *els) = ("City".into(), "London".into(), "Local".into(), "Away".into());
+        let params = dialogs::rule_params(&d).unwrap();
+        a.run("mailings.rules", params).unwrap();
+        assert!(a.dialog.is_none());
+        let fields = |a: &WordApp| -> Vec<String> {
+            let (doc, body) = (&a.session.doc, wordcraft_doc::StoryRef::Body);
+            let paras = doc.para_paths(body).into_iter().filter_map(|p| doc.para(body, &p).cloned());
+            paras
+                .flat_map(|p| p.objects)
+                .filter_map(|o| if let wordcraft_doc::para::InlineObject::Field { instr, .. } = o { Some(instr) } else { None })
+                .collect()
+        };
+        assert_eq!(fields(&a), vec![r#"IF { MERGEFIELD City } = "London" "Local" "Away""#]);
+        // Next Record inserts directly; Skip Record If asks.
+        assert!(a.run("mailings.rules", json!({"rule": "NEXT"})).unwrap().get("pending").is_none());
+        assert_eq!(fields(&a).last().map(String::as_str), Some("NEXT"));
+        assert_eq!(a.run("mailings.rules", json!({"rule": "skipif"})).unwrap(), json!({"pending": "ruleSkipIf"}));
+        a.dialog = None;
+        a.run("mailings.matchFields", json!({})).unwrap();
+        let Some(dialogs::Dialog::MatchFields { address, .. }) = &a.dialog else { panic!() };
+        assert_eq!(address["firstName"], "First Name");
+        a.run("mailings.checkErrors", json!({})).unwrap();
+        let Some(dialogs::Dialog::CheckErrors { unknown, records }) = &a.dialog else { panic!() };
+        assert_eq!((unknown.len(), *records), (0, 1));
+        // Scripts and agents get the data or the default rule, never a dialog.
+        let mut b = app();
+        b.execute("mailings.checkErrors", json!({})).unwrap();
+        b.execute("mailings.rules", json!({})).unwrap();
+        assert!(b.dialog.is_none());
+    }
+
+    /// Desktop: Use an Existing List… picks a file and loads it as recipients, not as a document.
+    #[test]
+    fn an_existing_list_picked_on_the_desktop_loads_recipients() {
+        let dir = scratch("recipients");
+        let csv = dir.join("people.csv");
+        std::fs::write(&csv, "First Name,City\nAda,London\nAlan,Wilmslow\n").unwrap();
+        let mut a = typed();
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let (seen, path) = (asked.clone(), csv.to_string_lossy().to_string());
+        a.services.pick_open = Some(Box::new(move |purpose| {
+            *seen.borrow_mut() = purpose.to_string();
+            Some(path.clone())
+        }));
+        a.run("ui.openRecipientList", json!({})).unwrap();
+        assert_eq!(*asked.borrow(), "recipients", "the host can offer CSV files");
+        assert_eq!(a.session.merge.headers, vec!["First Name", "City"]);
+        assert_eq!(a.session.merge.rows.len(), 2);
+        assert!(body_text(&a).contains(UNSAVED), "the document stays open");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Add Font… (#582), web: the picker asks for fonts, the picked file arrives through the
+    /// inbox and is added, listed in the font menu and kept in the browser; removing it forgets it.
+    #[test]
+    fn a_font_picked_on_the_web_is_added_listed_and_kept() {
+        const FAMILY: &str = "Uifont Sans 3";
+        let mut font = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/SourceSans3-Regular.ttf")).unwrap();
+        let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+        for (from, to) in [(utf16("Source Sans 3"), utf16(FAMILY)), (b"Source Sans 3".to_vec(), FAMILY.as_bytes().to_vec())] {
+            let mut i = 0;
+            while let Some(at) = font[i..].windows(from.len()).position(|w| w == from) {
+                font[i + at..i + at + to.len()].copy_from_slice(&to);
+                i += at + to.len();
+            }
+        }
+        let mut a = typed();
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let seen = asked.clone();
+        a.services.open_async = Some(Box::new(move |purpose| *seen.borrow_mut() = purpose.to_string()));
+        let kept = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, usize)>::new()));
+        let (k1, k2) = (kept.clone(), kept.clone());
+        a.services.store_font = Some(Box::new(move |name, bytes| k1.borrow_mut().push((name.to_string(), bytes.len()))));
+        a.services.forget_font = Some(Box::new(move |name| k2.borrow_mut().retain(|(n, _)| n != name)));
+        let inbox: Inbox = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        a.services.inbox = Some(inbox.clone());
+        let ctx = egui::Context::default();
+        assert!(!a.previews.families().iter().any(|f| f == FAMILY));
+        a.run("font.add", json!({})).unwrap();
+        assert_eq!(*asked.borrow(), "font");
+        inbox.lock().unwrap().push(("Uifont-Regular.ttf".into(), font.clone()));
+        a.drain_inbox();
+        a.watch_fonts(&ctx);
+        assert!(a.previews.families().iter().any(|f| f == FAMILY), "listed in the font menu at once");
+        assert_eq!(*kept.borrow(), vec![("Uifont-Regular.ttf".to_string(), font.len())]);
+        assert!(body_text(&a).contains(UNSAVED), "the document stays open");
+        // Junk named like a font is refused, and nothing is kept.
+        inbox.lock().unwrap().push(("junk.woff2".into(), b"wOF2junk".to_vec()));
+        a.drain_inbox();
+        assert_eq!(kept.borrow().len(), 1);
+        a.run("font.remove", json!({"family": FAMILY})).unwrap();
+        a.watch_fonts(&ctx);
+        assert!(kept.borrow().is_empty());
+        assert!(!a.previews.families().iter().any(|f| f == FAMILY));
+    }
+
+    /// Web: the picked file arrives through the inbox and loads as recipients, even as .txt; a
+    /// CSV dropped on the page does too. Anything else afterwards opens as before.
+    #[test]
+    fn an_existing_list_picked_on_the_web_loads_recipients() {
+        let mut a = typed();
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let seen = asked.clone();
+        a.services.open_async = Some(Box::new(move |purpose| *seen.borrow_mut() = purpose.to_string()));
+        let inbox: Inbox = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        a.services.inbox = Some(inbox.clone());
+        assert_eq!(a.run("ui.openRecipientList", json!({})).unwrap(), json!({"pending": true}));
+        assert_eq!(*asked.borrow(), "recipients");
+        inbox.lock().unwrap().push(("people.txt".into(), b"Name\tCity\nAda\tLondon\n".to_vec()));
+        a.drain_inbox();
+        assert_eq!(a.session.merge.headers, vec!["Name", "City"]);
+        assert!(!a.recipient_list_pending);
+        assert!(body_text(&a).contains(UNSAVED), "the document stays open");
+        inbox.lock().unwrap().push(("more.csv".into(), b"Name\nBo\nCy\n".to_vec()));
+        a.drain_inbox();
+        assert_eq!(a.session.merge.rows.len(), 2);
+        // A CSV picked through the picker must not turn the next .txt drop into recipients.
+        a.run("ui.openRecipientList", json!({})).unwrap();
+        inbox.lock().unwrap().push(("people.csv".into(), b"Name,City\nAda,London\n".to_vec()));
+        a.drain_inbox();
+        assert!(!a.recipient_list_pending);
+        inbox.lock().unwrap().push(("notes.txt".into(), b"A plain text document.\nAnother line.\n".to_vec()));
+        a.drain_inbox();
+        assert_eq!(prompt(&a), Some("saveChanges"), "the TXT opens like any document");
+        a.run("ui.saveChanges", json!({"answer": "dontSave"})).unwrap();
+        assert_eq!(a.session.merge.headers, vec!["Name", "City"], "the recipients stay");
+        assert!(body_text(&a).contains("A plain text document."), "the TXT opened as a document");
+        // A cancelled picker leaves nothing pending once the user does something else.
+        a.run("ui.openRecipientList", json!({})).unwrap();
+        a.run("format.bold", json!({})).unwrap();
+        assert!(!a.recipient_list_pending);
+    }
+
+    /// Issue #859: lifting the pen jumped the view back to the caret, usually on page 1. Drawing
+    /// leaves the caret where it was, so the view stays on the ink; typing still follows the caret.
+    #[test]
+    fn drawing_ink_keeps_the_view_where_it_is() {
+        let mut a = typed();
+        let keeps_view = |a: &mut WordApp, id: &str, params: Value| {
+            a.canvas.scroll_to_caret = false;
+            let r = a.run(id, params);
+            assert!(r.is_ok(), "{id}: {r:?}");
+            assert!(!a.canvas.scroll_to_caret, "{id} scrolled to the caret");
+        };
+        keeps_view(&mut a, "draw.stroke", json!({"page": 0, "points": [[100, 300], [200, 320]], "tool": "pen"}));
+        keeps_view(&mut a, "draw.lasso", json!({"page": 0, "points": [[80, 280], [220, 280], [220, 340], [80, 340]]}));
+        keeps_view(&mut a, "draw.lassoMove", json!({"dx": 10, "dy": 10}));
+        keeps_view(&mut a, "draw.stroke", json!({"page": 0, "points": [[300, 500], [400, 500]], "tool": "pencil"}));
+        keeps_view(&mut a, "draw.erase", json!({"page": 0, "x": 350, "y": 500}));
+        a.canvas.scroll_to_caret = false;
+        a.run("text.insert", json!({"text": "x"})).unwrap();
+        assert!(a.canvas.scroll_to_caret, "typing still brings the caret into view");
+    }
+
+    #[test]
+    fn select_all_does_not_scroll_to_the_end() {
+        let mut a = typed();
+        a.canvas.scroll_to_caret = true;
+        a.run("select.all", json!({})).unwrap();
+        assert!(!a.canvas.scroll_to_caret);
+        a.run("format.bold", json!({})).unwrap();
+        assert!(!a.canvas.scroll_to_caret);
+        a.run("edit.copy", json!({})).unwrap();
+        assert!(!a.canvas.scroll_to_caret);
+        a.run("text.insert", json!({"text": "x"})).unwrap();
+        assert!(a.canvas.scroll_to_caret, "typing still brings the caret into view");
+    }
+
+    /// #1129: with no document open (the Start screen's empty window), `document.inspect` and
+    /// `ui.render` on the control channel say so instead of reading the hidden placeholder.
+    #[test]
+    fn control_inspect_and_render_need_a_document() {
+        let ctx = egui::Context::default();
+        let mut a = app();
+        a.start_screen();
+        assert!(!a.has_document());
+        for (method, params) in [("document.inspect", json!({})), ("ui.render", json!({"page": 1, "scale": 0.5}))] {
+            let (req, _reply) = ControlRequest::new(method, params);
+            let control::Outcome::Done(v) = control::handle(&mut a, &ctx, &req) else { panic!("{method} replies at once") };
+            assert_eq!(v["ok"], false, "{method}: {v}");
+            assert!(v["error"].as_str().is_some_and(|e| e.contains("no document is open")), "{method}: {v}");
+        }
+        a.run("file.new", json!({})).unwrap();
+        let (req, _reply) = ControlRequest::new("document.inspect", json!({}));
+        let control::Outcome::Done(v) = control::handle(&mut a, &ctx, &req) else { panic!("document.inspect replies at once") };
+        assert_eq!(v["ok"], true, "with a document it works: {v}");
+    }
+
+    /// `ui.render` and `ui.screenshot` without a `path` return the PNG in the reply instead of
+    /// writing a fixed name into the shared temporary folder, where another user could have
+    /// planted a link to one of this user's files.
+    #[test]
+    fn render_and_screenshot_without_a_path_reply_with_the_png() {
+        let ctx = egui::Context::default();
+        let mut a = typed();
+        let (req, _reply) = ControlRequest::new("ui.render", json!({"page": 1, "scale": 0.5}));
+        let control::Outcome::Done(v) = control::handle(&mut a, &ctx, &req) else { panic!("ui.render replies at once") };
+        assert_eq!(v["ok"], true, "{v}");
+        assert!(v["result"].get("path").is_none(), "no file: {v}");
+        let png = wordcraft_engine::cmd::insert::base64_decode(v["result"]["png"].as_str().expect("png")).expect("base64");
+        assert_eq!(&png[..4], b"\x89PNG", "{v}");
+        assert!(v["result"]["width"].as_u64().unwrap() > 0 && v["result"]["pages"].as_u64().unwrap() >= 1, "{v}");
+
+        let image = egui::ColorImage::from_rgba_unmultiplied([2, 1], &[255, 0, 0, 255, 0, 0, 255, 255]);
+        let v = control::save_screenshot(&image, None);
+        assert_eq!(v["ok"], true, "{v}");
+        assert!(v["result"].get("path").is_none(), "no file: {v}");
+        let png = wordcraft_engine::cmd::insert::base64_decode(v["result"]["png"].as_str().expect("png")).expect("base64");
+        assert_eq!(&png[..4], b"\x89PNG");
+        assert_eq!(v["result"]["width"], 2, "{v}");
+        assert_eq!(v["result"]["height"], 1, "{v}");
+    }
+
+    /// #821: Shift+F10 opens the page's context menu below the caret, like right-clicking there
+    /// (Word's keyboard way to it; the Menu key isn't passed on by the windowing layer); Escape
+    /// closes it and typing goes on.
+    #[test]
+    fn shift_f10_opens_the_context_menu_at_the_caret() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app(),
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        h.event(egui::Event::Text("Kilns fire".into()));
+        h.step();
+        let pastes = |h: &egui_kittest::Harness<WordApp>| h.query_all_by_label_contains("Paste").count();
+        let before = pastes(&h);
+        h.event(key(egui::Key::F10, egui::Modifiers::SHIFT));
+        h.step();
+        h.step();
+        assert!(h.state().canvas.context_menu_open, "Shift+F10 opened the menu");
+        assert!(pastes(&h) > before, "the page's context menu, with Paste");
+        let caret = canvas::caret_screen(h.state_mut()).unwrap();
+        let at = h.state().canvas.context_menu_at.unwrap();
+        assert!((at.x - caret.0.x).abs() < 1.0 && at.y > caret.0.y, "below the caret: {at:?} vs {caret:?}");
+        assert_eq!(h.state().ui.keytips, keytips::Phase::Off, "Shift+F10 doesn't show keytips");
+        h.event(key(egui::Key::Escape, egui::Modifiers::NONE));
+        h.step();
+        h.step();
+        assert!(!h.state().canvas.context_menu_open, "Escape closes it");
+        // Scripts and agents open it too.
+        h.state_mut().run("ui.contextMenu", json!({})).unwrap();
+        h.step();
+        h.step();
+        assert!(h.state().canvas.context_menu_open);
+        assert_eq!(h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body), "Kilns fire");
+    }
+
+    /// #712: Find, Replace and Go To open as in Word. Ctrl+F puts the keyboard in the Navigation
+    /// pane's search box (with the selected text in it), not a dialog; Ctrl+H and Ctrl+G / F5 open
+    /// the one Find and Replace dialog on its Replace and Go To tabs.
+    #[test]
+    fn find_replace_and_go_to_keys_like_word() {
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app(),
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        h.event(egui::Event::Text("Kilns fire clay. Kilns cool.".into()));
+        h.step();
+        let nav_query = |h: &egui_kittest::Harness<WordApp>| h.ctx.data(|d| d.get_temp::<String>(egui::Id::new("nav_query"))).unwrap_or_default();
+        // Ctrl+F: the pane, and typing goes into its search box.
+        h.event(key(egui::Key::F, egui::Modifiers::COMMAND));
+        h.step();
+        h.step();
+        assert!(h.state().session.view.nav_pane, "the Navigation pane opened");
+        assert!(h.state().dialog.is_none(), "no dialog: {:?}", h.state().dialog.as_ref().map(|d| d.name()));
+        h.event(key(egui::Key::C, egui::Modifiers::NONE));
+        h.event(egui::Event::Text("cool".into()));
+        h.step();
+        h.step();
+        assert_eq!(nav_query(&h), "cool", "typed into the pane's search box");
+        assert_eq!(h.state().session.find.results.len(), 1);
+        assert_eq!(h.state().session.doc.plain_text(wordcraft_doc::StoryRef::Body), "Kilns fire clay. Kilns cool.");
+        // With text selected, Ctrl+F searches for it.
+        h.state_mut().run("select.text", json!({"text": "Kilns"})).unwrap();
+        h.state_mut().canvas.want_focus = true;
+        h.step();
+        h.event(key(egui::Key::F, egui::Modifiers::COMMAND));
+        h.step();
+        h.step();
+        assert_eq!(nav_query(&h), "Kilns");
+        assert_eq!(h.state().session.find.results.len(), 2);
+        // Ctrl+H: the Replace tab; Go To: the Go To tab of the same dialog.
+        h.state_mut().canvas.want_focus = true;
+        h.event(key(egui::Key::Escape, egui::Modifiers::NONE));
+        h.step();
+        h.step();
+        h.event(key(egui::Key::H, egui::Modifiers::COMMAND));
+        h.step();
+        h.step();
+        assert_eq!(h.state().dialog.as_ref().map(|d| d.name()), Some("replace"));
+        h.state_mut().run("edit.goto", json!({})).unwrap();
+        h.step();
+        assert_eq!(h.state().dialog.as_ref().map(|d| d.name()), Some("goto"));
+        h.state_mut().run("edit.advancedFind", json!({})).unwrap();
+        h.step();
+        assert_eq!(h.state().dialog.as_ref().map(|d| d.name()), Some("find"));
+    }
+
+    /// #991: the status bar's Focus button leaves only the page (no ribbon, status bar or panes);
+    /// Escape brings them back.
+    #[test]
+    fn focus_hides_the_ribbon_and_escape_brings_it_back() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.ui.tab = "View".into();
+        a.session.view.nav_pane = true;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_ui_state(
+            |ui, app: &mut WordApp| {
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            a,
+        );
+        for _ in 0..6 {
+            h.step();
+        }
+        // Navigation is both a strip button and the pane's title: any match counts.
+        let shown = |h: &egui_kittest::Harness<WordApp>, label| h.query_all_by_label(label).next().is_some();
+        assert!(shown(&h, "Ruler"), "the View tab is showing");
+        // The ribbon's Focus button (the status bar has one too; it is the lowest).
+        h.get_all_by_role_and_label(egui::accesskit::Role::Button, "Focus").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).unwrap().click();
+        h.step();
+        h.step();
+        assert!(h.state().session.view.focus_mode);
+        assert!(!shown(&h, "Ruler") && !shown(&h, "Focus"), "the ribbon is hidden");
+        assert!(!shown(&h, "Navigation"), "and so is the Navigation pane");
+        h.event(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+        h.step();
+        h.step();
+        assert!(!h.state().session.view.focus_mode, "Escape leaves Focus");
+        assert!(shown(&h, "Ruler"), "and the ribbon is back");
+        assert!(shown(&h, "Navigation"), "with the pane");
+        // Immersive Reader is Read Mode, not Focus: its status bar stays.
+        h.state_mut().run("view.immersive", json!({})).unwrap();
+        h.step();
+        h.step();
+        assert!(h.state().session.view.read_mode && shown(&h, "Focus"), "Immersive Reader keeps the status bar");
+    }
+}

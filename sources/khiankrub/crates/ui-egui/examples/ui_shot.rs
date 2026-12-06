@@ -1,0 +1,208 @@
+//! Headless UI screenshots: renders the whole WordCraft window offscreen (wgpu), so it works
+//! with a locked screen or a hidden window.
+//!
+//! `cargo run -p wordcraft-ui-egui --example ui_shot -- script.jsonl`
+//!
+//! The script is JSON lines: control-channel requests (`{"method": …, "params": …}`, see
+//! `docs/control-protocol.md`), `{"shot": "/abs/out.png"}` to save the window as PNG, or
+//! `{"steps": n}` to run extra frames, or `{"wait": ms}` to keep running frames for a while (for
+//! background work such as a Zotero session). The window is 1440×900 pt at 2× and opens the sample
+//! document unless the first line is `{"empty": true}` (`{"empty": true, "thai": true}`: a blank
+//! document with KhianKrub's Thai defaults); `{"empty": true, "startScreen": true}`
+//! starts the way the desktop app does with nothing to open (File › Home, #766).
+//! `"drafts": true` on the first line gives Home two sample browser drafts (the web's list), and
+//! `"lang": "th"` sets the interface language; `"openDraft": true` with it makes the open
+//! document a saved browser draft (the file card's draft lines). A later `{"clearDrafts": "first" | "last"}` line
+//! opens that step of the "Delete all drafts" confirmation. `{"click": "label"}` clicks the widget
+//! whose accessible label contains `label`; `{"drag": [[x0, y0], [x1, y1]]}` drags the primary
+//! button between two window points (logical, 1440×900 frame); with `"hold": true` the button
+//! stays down (a shot mid-drag) until `{"release": [x, y]}`. `{"rightClick": [x, y]}` right-clicks
+//! there (the context menu); `{"clickAt": [x, y]}` clicks there. `"printHook": true` on the first
+//! line gives the host a print hook, so File › Print shows its Print button. `"startupPanels":
+//! "both"` (or `sidePanelOnly`, `navigationOnly`, `none`) starts the side panels as File › Options
+//! › Show at start says, as the apps do.
+
+use wordcraft_engine::Session;
+use wordcraft_ui_egui::{ControlRequest, Services, WordApp};
+
+static READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn main() {
+    let path = std::env::args().nth(1).expect("usage: ui_shot script.jsonl");
+    let script = std::fs::read_to_string(&path).expect("read script");
+    let (tx, rx) = std::sync::mpsc::channel::<ControlRequest>();
+    let lines: Vec<serde_json::Value> =
+        script.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).expect("json line")).collect();
+    let thai = lines.first().is_some_and(|l| l.get("thai").is_some());
+    let doc = if thai {
+        // A blank document with KhianKrub's Thai defaults (TH Sarabun New), as the apps start one.
+        let mut d = wordcraft_doc::Document::new();
+        d.apply_khiankrub_blank_defaults();
+        d
+    } else if lines.first().is_some_and(|l| l.get("empty").is_some()) {
+        wordcraft_doc::Document::new()
+    } else {
+        wordcraft_engine::sample::sample_document()
+    };
+    let mut app = WordApp::new(Session::new(doc), Services::default()).with_control(rx);
+    // `"printHook": true` on the first line: a host that can print (the Print page's Print button).
+    if lines.first().is_some_and(|l| l.get("printHook").is_some()) {
+        app.services.print = Some(Box::new(|_| Ok(())));
+    }
+    if thai {
+        app.session.set_thai_defaults(true);
+    }
+    app.integrated_titlebar = true;
+    if let Some(lang) = lines.first().and_then(|l| l.get("lang")).and_then(|v| v.as_str()) {
+        app.ui.language = lang.into();
+    }
+    if lines.first().is_some_and(|l| l.get("drafts").is_some()) {
+        let open = lines.first().is_some_and(|l| l.get("openDraft").is_some());
+        let list = vec![
+            wordcraft_ui_egui::BrowserDraft {
+                id: "a-1".into(), name: "รายงานประจำเดือน".into(), saved: "21/11/2569 14:32".into()
+            },
+            wordcraft_ui_egui::BrowserDraft {
+                id: "b-2".into(), name: "จดหมายถึงคุณสมชาย".into(), saved: "20/11/2569 09:10".into()
+            },
+        ];
+        app.services.browser_recovery = Some(wordcraft_ui_egui::BrowserRecoveryServices {
+            status: Box::new(|| "Drafts are kept on this device"),
+            has_drafts: Box::new(|| false),
+            manage: Box::new(|| {}),
+            drafts: Box::new(move |_| Some(list.clone())),
+            act: Box::new(|_, _| {}),
+            fragile: Box::new(|| false),
+            open_draft: Box::new(move || open.then_some(true)),
+        });
+    }
+    if let Some(which) = lines.first().and_then(|l| l.get("startupPanels")) {
+        app.ui.startup_panels = serde_json::from_value(which.clone()).expect("startupPanels");
+        app.show_startup_panels();
+    }
+    if lines.first().is_some_and(|l| l.get("startScreen").is_some()) {
+        app.start_screen();
+    }
+    let w = lines.iter().find_map(|l| l.get("width").and_then(|v| v.as_f64())).unwrap_or(1440.0) as f32;
+    let h = lines.iter().find_map(|l| l.get("height").and_then(|v| v.as_f64())).unwrap_or(900.0) as f32;
+    let mut harness =
+        egui_kittest::Harness::builder().with_size(egui::vec2(w, h)).with_pixels_per_point(2.0).with_max_steps(1_000_000).wgpu().build_ui_state(
+            |ui, app: &mut WordApp| {
+                if !READY.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                let ctx = ui.ctx().clone();
+                app.logic(&ctx);
+                app.ui(ui);
+            },
+            app,
+        );
+    harness.input_mut().max_texture_side = Some(8192);
+    READY.store(true, std::sync::atomic::Ordering::Relaxed);
+    step_n(&mut harness, 6);
+    for l in lines {
+        if let Some(p) = l.get("shot").and_then(|v| v.as_str()) {
+            step_n(&mut harness, 4);
+            match harness.render() {
+                Ok(img) => {
+                    img.save(p).expect("save png");
+                    println!("{p}");
+                }
+                Err(e) => eprintln!("render failed: {e}"),
+            }
+        } else if let Some(step) = l.get("clearDrafts").and_then(|v| v.as_str()) {
+            let step = if step == "last" { krub_icons::clear_drafts::Step::Last } else { krub_icons::clear_drafts::Step::First };
+            krub_icons::clear_drafts::open(&harness.ctx, step);
+            step_n(&mut harness, 2);
+        } else if let Some(label) = l.get("click").and_then(|v| v.as_str()) {
+            use egui_kittest::kittest::Queryable;
+            harness.get_by_label_contains(label).click();
+            step_n(&mut harness, 4);
+        } else if let Some([a, b]) = l.get("drag").and_then(|v| serde_json::from_value::<[[f32; 2]; 2]>(v.clone()).ok()) {
+            let hold = l.get("hold").and_then(|v| v.as_bool()).unwrap_or(false);
+            drag(&mut harness, egui::pos2(a[0], a[1]), egui::pos2(b[0], b[1]), hold);
+        } else if let Some(([x, y], secondary)) = l
+            .get("rightClick")
+            .map(|v| (v, true))
+            .or_else(|| l.get("clickAt").map(|v| (v, false)))
+            .and_then(|(v, secondary)| serde_json::from_value::<[f32; 2]>(v.clone()).ok().map(|p| (p, secondary)))
+        {
+            let pos = egui::pos2(x, y);
+            harness.input_mut().events.push(egui::Event::PointerMoved(pos));
+            step_n(&mut harness, 2);
+            for pressed in [true, false] {
+                harness.input_mut().events.push(egui::Event::PointerButton {
+                    pos,
+                    button: if secondary { egui::PointerButton::Secondary } else { egui::PointerButton::Primary },
+                    pressed,
+                    modifiers: Default::default(),
+                });
+                step_n(&mut harness, 2);
+            }
+            step_n(&mut harness, 4);
+        } else if let Some([x, y]) = l.get("release").and_then(|v| serde_json::from_value::<[f32; 2]>(v.clone()).ok()) {
+            release(&mut harness, egui::pos2(x, y));
+        } else if let Some(n) = l.get("steps").and_then(|v| v.as_u64()) {
+            step_n(&mut harness, n as usize);
+        } else if let Some(ms) = l.get("wait").and_then(|v| v.as_u64()) {
+            let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            while std::time::Instant::now() < end {
+                step(&mut harness);
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+        } else if let Some(m) = l.get("method").and_then(|v| v.as_str()) {
+            let (req, reply) = ControlRequest::new(m, l.get("params").cloned().unwrap_or_default());
+            tx.send(req).expect("send");
+            for _ in 0..60 {
+                step(&mut harness);
+                if let Ok(r) = reply.try_recv() {
+                    let s = r.to_string();
+                    // `UI_SHOT_FULL=1` prints whole replies (e.g. `document.inspect` for scripted checks).
+                    let cut = if std::env::var_os("UI_SHOT_FULL").is_some() { s.len() } else { s.len().min(300) };
+                    println!("{m}: {}", s.get(..cut).unwrap_or(&s));
+                    break;
+                }
+            }
+            step_n(&mut harness, 2);
+        }
+    }
+}
+
+fn step(harness: &mut egui_kittest::Harness<'_, WordApp>) {
+    let mut raw = std::mem::take(harness.input_mut());
+    harness.state_mut().raw_input_hook(&mut raw);
+    *harness.input_mut() = raw;
+    harness.step();
+}
+
+fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+}
+
+/// A primary-button drag from `a` to `b` in eight moves, a frame each; `hold` leaves the button
+/// down at `b`.
+fn drag(harness: &mut egui_kittest::Harness<'_, WordApp>, a: egui::Pos2, b: egui::Pos2, hold: bool) {
+    harness.input_mut().events.push(egui::Event::PointerMoved(a));
+    step_n(harness, 2);
+    harness.input_mut().events.push(button(a, true));
+    step_n(harness, 2);
+    for i in 1..=8 {
+        harness.input_mut().events.push(egui::Event::PointerMoved(a + (b - a) * (i as f32 / 8.0)));
+        step(harness);
+    }
+    if !hold {
+        release(harness, b);
+    }
+}
+
+/// Lift the primary button at `at`.
+fn release(harness: &mut egui_kittest::Harness<'_, WordApp>, at: egui::Pos2) {
+    harness.input_mut().events.push(button(at, false));
+    step_n(harness, 4);
+}
+
+fn step_n(harness: &mut egui_kittest::Harness<'_, WordApp>, n: usize) {
+    for _ in 0..n {
+        step(harness);
+    }
+}

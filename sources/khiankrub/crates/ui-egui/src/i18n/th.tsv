@@ -1,0 +1,2181 @@
+# Thai (th) interface catalog. Columns, separated by a TAB:
+	Google Drive	Google Drive
+	Connected	เชื่อมต่อแล้ว
+	Not connected	ยังไม่ได้เชื่อมต่อ
+	Loading Google Drive…	กำลังโหลด Google Drive…
+	Click Connect to sign in	กดเชื่อมต่อเพื่อลงชื่อเข้าใช้
+	Signing in…	กำลังลงชื่อเข้าใช้…
+	Working with Google Drive…	กำลังทำงานกับ Google Drive…
+	Connect Google Drive	เชื่อมต่อ Google Drive
+	Save a new copy to Google Drive	บันทึกสำเนาใหม่ไปยัง Google Drive
+	Google Drive copies currently support .docx documents only.	ขณะนี้สำเนาใน Google Drive รองรับเฉพาะเอกสาร .docx
+	Could not load Google Drive. Check your connection and try again.	ไม่สามารถโหลด Google Drive ได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองใหม่
+	Could not start Google sign-in.	ไม่สามารถเริ่มลงชื่อเข้าใช้ Google ได้
+	Please connect Google Drive first.	โปรดเชื่อมต่อ Google Drive ก่อน
+	Could not open the Google Drive file.	ไม่สามารถเปิดไฟล์จาก Google Drive ได้
+	Could not open Google Picker.	ไม่สามารถเปิดตัวเลือกไฟล์ Google ได้
+	A new copy was saved to Google Drive.	บันทึกสำเนาใหม่ไปยัง Google Drive แล้ว
+	Could not save the copy to Google Drive.	ไม่สามารถบันทึกสำเนาไปยัง Google Drive ได้
+	Google Drive sign-in was not completed.	การลงชื่อเข้าใช้ Google Drive ไม่เสร็จสมบูรณ์
+	Each save creates a new file. Changes remain unsaved in the editor.	การบันทึกแต่ละครั้งจะสร้างไฟล์ใหม่ การเปลี่ยนแปลงยังคงไม่ได้บันทึกในตัวแก้ไข
+	Google Drive copies are limited to 5 MiB.	สำเนาใน Google Drive จำกัดขนาดไม่เกิน 5 MiB
+	The document changed while Google Drive was loading. Open the file again.	เอกสารเปลี่ยนแปลงระหว่างโหลด Google Drive โปรดเปิดไฟล์อีกครั้ง
+	Files available to KhianKrub (up to 100):	ไฟล์ที่ KhianKrub เข้าถึงได้ (สูงสุด 100 ไฟล์):
+	No available Word documents found.	ไม่พบเอกสาร Word ที่เข้าถึงได้
+	Could not list Google Drive files.	ไม่สามารถแสดงรายการไฟล์ Google Drive ได้
+	Try signing in again	ลองลงชื่อเข้าใช้อีกครั้ง
+	A new version of KhianKrub is ready. Save your work, then reload the page to use it.	เขียนครับเวอร์ชันใหม่พร้อมใช้งานแล้ว โปรดบันทึกงานของคุณ แล้วโหลดหน้านี้ใหม่เพื่อใช้เวอร์ชันใหม่
+	Saved to Google Drive	บันทึกใน Google Drive แล้ว
+	Press Save again to sign in to Google Drive and save.	กดบันทึกอีกครั้งเพื่อลงชื่อเข้าใช้ Google Drive และบันทึก
+	Google Drive is busy. Try saving again in a moment.	Google Drive กำลังทำงานอยู่ โปรดลองบันทึกอีกครั้งในอีกสักครู่
+	Signing in to Google Drive to save…	กำลังลงชื่อเข้าใช้ Google Drive เพื่อบันทึก…
+	This device	เครื่องนี้
+	Choose a file stored on this computer or iPad.	เลือกไฟล์ที่เก็บอยู่ในคอมพิวเตอร์หรือ iPad เครื่องนี้
+	Browse files on this device…	เรียกดูไฟล์ในเครื่อง…
+	Browse in KhianKrub…	เรียกดูในเขียนครับ…
+	Open a file with KhianKrub's own browser when the system file dialog doesn't appear.	เปิดไฟล์ด้วยหน้าต่างเรียกดูของเขียนครับเอง เมื่อหน้าต่างเลือกไฟล์ของระบบไม่ขึ้นมา
+	Choose a file stored on this computer.	เลือกไฟล์ที่เก็บอยู่ในคอมพิวเตอร์เครื่องนี้
+	Download a copy to this computer or iPad.	ดาวน์โหลดสำเนาลงในคอมพิวเตอร์หรือ iPad เครื่องนี้
+	Download a copy…	ดาวน์โหลดสำเนา…
+	Choose where to save on this computer.	เลือกตำแหน่งที่จะบันทึกในคอมพิวเตอร์เครื่องนี้
+	Save to your Google Drive.	บันทึกลงใน Google Drive ของคุณ
+	Open a Word document from your Google Drive and save it back there.	เปิดเอกสาร Word จาก Google Drive ของคุณ แล้วบันทึกกลับไปที่เดิมได้
+	Choose from Google Drive…	เลือกไฟล์จาก Google Drive…
+	Opened from Google Drive: {name}	เปิดจาก Google Drive: {name}
+	Replaces the file on Google Drive. Drive keeps earlier versions for a while.	แทนที่ไฟล์ใน Google Drive โดย Drive จะเก็บเวอร์ชันก่อนหน้าไว้ระยะหนึ่ง
+	Save to this file on Google Drive	บันทึกทับไฟล์นี้ใน Google Drive
+	Saved to Google Drive.	บันทึกลง Google Drive แล้ว
+	This file changed on Google Drive after you opened it. Save a new copy instead.	ไฟล์นี้ถูกแก้ไขใน Google Drive หลังจากที่คุณเปิด โปรดบันทึกเป็นสำเนาใหม่แทน
+	Google Drive saves are limited to 5 MiB.	การบันทึกลง Google Drive จำกัดขนาดไม่เกิน 5 MiB
+	Could not save to Google Drive.	ไม่สามารถบันทึกลง Google Drive ได้
+	Could not save interface settings in this browser.	ไม่สามารถบันทึกการตั้งค่าหน้าจอในเบราว์เซอร์นี้ได้
+#   context <TAB> English source <TAB> translation
+#   context    usually empty. `preview` words sample text inside rendered previews; `template` words
+#              a template's name on File › New. Both fall back to the plain entry.
+#   source     the English text exactly as in the code (tl!(...), ribbon labels, command labels)
+#   escapes    \n  \t  \\  inside a column. `{name}` placeholders must appear in both columns, and a
+#              trailing "…" in one needs one in the other.
+#   Lines starting with # and blank lines are ignored. A missing entry shows in English.
+#
+# Scope: the most-seen parts of the interface (the ribbon tabs, the File page, right-click menus).
+# The rest shows in English for now; `i18n::thai` lists what is covered.
+#
+# Clean room: every entry was written from the plain meaning of the English label in ordinary Thai
+# computing vocabulary. No Microsoft Word (or other product) localisation, string table or
+# translated UI was consulted or copied; add entries the same way.
+# Product, format and technology names (KhianKrub, PDF, Markdown, Word …) stay in Latin letters.
+
+	(no suggestions)	(ไม่มีคำแนะนำ)
+	About	เกี่ยวกับ
+	Accept	ยอมรับ
+	Accessibility	การช่วยการเข้าถึง
+	Account	บัญชี
+	Add\nNote	เพิ่ม\nบันทึก
+	Add\nPen	เพิ่ม\nปากกา
+	Add Pen	เพิ่มปากกา
+	Add Text	เพิ่มข้อความ
+	Edit Text	แก้ไขข้อความ
+	Add a Table	เพิ่มตาราง
+	Add to Dictionary	เพิ่มลงในพจนานุกรม
+	Add/Edit\nBibliography	เพิ่ม/แก้ไข\nบรรณานุกรม
+	Add/Edit\nCitation	เพิ่ม/แก้ไข\nการอ้างอิง
+	Address\nBlock	บล็อก\nที่อยู่
+	After:	หลัง:
+	Agents	เอเจนต์
+	Align	จัดแนว
+	Align Bottom Center	จัดล่างกึ่งกลาง
+	Align Bottom Left	จัดล่างซ้าย
+	Align Bottom Right	จัดล่างขวา
+	Align Center	จัดกึ่งกลาง
+	Align Center Left	จัดกึ่งกลางซ้าย
+	Align Center Right	จัดกึ่งกลางขวา
+	Align Left	จัดชิดซ้าย
+	Align Right	จัดชิดขวา
+	Align Top Center	จัดบนกึ่งกลาง
+	Align Top Left	จัดบนซ้าย
+	Align Top Right	จัดบนขวา
+	Alignment	การจัดแนว
+	All Markup	มาร์กอัปทั้งหมด
+	All pages	ทุกหน้า
+	All pages in the range	ทุกหน้าในช่วง
+	Anyone can open this document. Encrypt it with a password to keep it private.	ใครก็เปิดเอกสารนี้ได้ เข้ารหัสด้วยรหัสผ่านเพื่อเก็บเป็นส่วนตัว
+	Arrange	จัดเรียง
+	Arrange\nAll	จัดเรียง\nทั้งหมด
+	Author	ผู้เขียน
+	Auto orientation	แนวกระดาษอัตโนมัติ
+	AutoFit	ปรับพอดีอัตโนมัติ
+	AutoFit Contents	ปรับพอดีกับเนื้อหา
+	AutoFit Window	ปรับพอดีกับหน้าต่าง
+	AutoSave	บันทึกอัตโนมัติ
+	Back	ย้อนกลับ
+	Banded Columns	คอลัมน์แถบสี
+	Banded Rows	แถวแถบสี
+	Before:	ก่อน:
+	Behind Text	หลังข้อความ
+	Bibliography	บรรณานุกรม
+	Blank Page	หน้าว่าง
+	Block\nAuthors	บล็อก\nผู้เขียน
+	Body text in a short paragraph to show spacing.	ข้อความเนื้อหาในย่อหน้าสั้น ๆ เพื่อแสดงระยะห่าง
+	Bold	ตัวหนา
+	Book Title	ชื่อหนังสือ
+	Bookmark	ที่คั่นหน้า
+	Border\nPainter	ระบาย\nเส้นขอบ
+	Borders	เส้นขอบ
+	Bottom Margin	ระยะขอบล่าง
+	Breaks	ตัวแบ่ง
+	Bring Forward	นำขึ้นหนึ่งชั้น
+	Browse…	เรียกดู…
+	Building Block Gallery Content Control	ตัวควบคุมเนื้อหาแกลเลอรีชิ้นส่วนเอกสาร
+	Bullets	สัญลักษณ์แสดงหัวข้อย่อย
+	Captions	คำอธิบายภาพ
+	Category	ประเภท
+	Cell\nMargins	ระยะขอบ\nเซลล์
+	Cell Size	ขนาดเซลล์
+	Center	กึ่งกลาง
+	Change Case	เปลี่ยนตัวพิมพ์
+	Change Picture…	เปลี่ยนรูปภาพ…
+	Changes	การเปลี่ยนแปลง
+	Character Border	เส้นขอบอักขระ
+	Chart	แผนภูมิ
+	Check\nAccessibility	ตรวจสอบ\nการเข้าถึง
+	Check Box Content Control	ตัวควบคุมเนื้อหากล่องกาเครื่องหมาย
+	Check for Errors	ตรวจหาข้อผิดพลาด
+	Citation Style	รูปแบบการอ้างอิง
+	Citations	การอ้างอิง
+	Citations & Bibliography	การอ้างอิงและบรรณานุกรม
+	Clear All Formatting	ล้างการจัดรูปแบบทั้งหมด
+	Clipboard	คลิปบอร์ด
+	Close	ปิด
+	Color	สี
+	Colors	สี
+	Columns	คอลัมน์
+	Combo Box Content Control	ตัวควบคุมเนื้อหากล่องคอมโบ
+	Commands	คำสั่ง
+	Comment	ข้อคิดเห็น
+	Comments	ข้อคิดเห็น
+	Comments beside each page and tracked changes in PDFs, prints and images; a comment list at the end of web pages, Markdown and text.	ข้อคิดเห็นข้างแต่ละหน้าและการติดตามการเปลี่ยนแปลงใน PDF งานพิมพ์ และรูปภาพ ส่วนหน้าเว็บ Markdown และข้อความ จะมีรายการข้อคิดเห็นไว้ท้ายเอกสาร
+	Compare	เปรียบเทียบ
+	Continue without restoring	ทำต่อโดยไม่กู้คืน
+	Controls	ตัวควบคุม
+	Convert	แปลง
+	Convert to Text	แปลงเป็นข้อความ
+	Copies	จำนวนสำเนา
+	Copy	คัดลอก
+	Cover Page	หน้าปก
+	Create	สร้าง
+	Cross-reference	การอ้างอิงโยง
+	Customize Quick Access Toolbar	กำหนดแถบเครื่องมือด่วนเอง
+	Cut	ตัด
+	Dark Mode	โหมดมืด
+	Data	ข้อมูล
+	Date & Time	วันที่และเวลา
+	Date Picker Content Control	ตัวควบคุมเนื้อหาตัวเลือกวันที่
+	Decrease Font Size	ลดขนาดฟอนต์
+	Decrease Indent	ลดการเยื้อง
+	Delete	ลบ
+	Delete Cells	ลบเซลล์
+	Delete Columns	ลบคอลัมน์
+	Delete Comment	ลบข้อคิดเห็น
+	Delete Rows	ลบแถว
+	Delete Table	ลบตาราง
+	Design	ออกแบบ
+	Design Mode	โหมดออกแบบ
+	Developer	นักพัฒนา
+	Dictate	บอกให้พิมพ์
+	Display for Review	แสดงเพื่อตรวจทาน
+	Distribute Columns	กระจายคอลัมน์
+	Distribute Rows	กระจายแถว
+	Document	เอกสาร
+	Document\nPreferences	การตั้งค่า\nเอกสาร
+	Document Formatting	การจัดรูปแบบเอกสาร
+	Document1	เอกสาร1
+	Documents you open will show up here.	เอกสารที่คุณเปิดจะแสดงที่นี่
+	Draft	แบบร่าง
+	Draw	วาด
+	Draw\nTable	วาด\nตาราง
+	Drawing\nCanvas	พื้นที่\nวาดรูป
+	Drawing Tools	เครื่องมือวาด
+	Drop Cap	ตัวอักษรใหญ่ขึ้นต้น
+	Drop-Down List Content Control	ตัวควบคุมเนื้อหารายการดรอปดาวน์
+	Edit\nRecipient List	แก้ไข\nรายชื่อผู้รับ
+	Edit Field…	แก้ไขเขตข้อมูล…
+	Edited	แก้ไขแล้ว
+	Editing	การแก้ไข
+	Editor	ตัวช่วยตรวจ
+	Effects	เอฟเฟกต์
+	Emphasis	เน้น
+	Enclose Characters	ล้อมอักขระ
+	Character Spacing	ระยะห่างระหว่างอักขระ
+	Very Tight	ชิดมาก
+	Loose	ห่าง
+	Very Loose	ห่างมาก
+	More Spacing…	ระยะห่างเพิ่มเติม…
+	Encrypt with Password…	เข้ารหัสด้วยรหัสผ่าน…
+	English (United States)	อังกฤษ (สหรัฐอเมริกา)
+	Envelopes	ซองจดหมาย
+	Equation	สมการ
+	Eraser	ยางลบ
+	Export	ส่งออก
+	Export a copy to share (PDF, Word document)	ส่งออกสำเนาเพื่อแชร์ (PDF, เอกสาร Word)
+	File	ไฟล์
+	Find	ค้นหา
+	Find Recipient	ค้นหาผู้รับ
+	Finish	เสร็จสิ้น
+	Finish &\nMerge	เสร็จสิ้น\nและผสาน
+	First Column	คอลัมน์แรก
+	Fix Position on Page	ตรึงตำแหน่งบนหน้า
+	Fixed Column Width	ความกว้างคอลัมน์คงที่
+	Focus	โฟกัส
+	Font	ฟอนต์
+	Font Color	สีฟอนต์
+	Fonts	ฟอนต์
+	Font…	ฟอนต์…
+	Footer	ท้ายกระดาษ
+	Footnotes	เชิงอรรถ
+	Format	รูปแบบ
+	Format Painter	ตัวคัดวางรูปแบบ
+	Formula	สูตร
+	Full\nScreen	เต็ม\nหน้าจอ
+	Go To (⌘⌥G)	ไปที่ (⌘⌥G)
+	Good morning	สวัสดีตอนเช้า
+	Greeting\nLine	บรรทัด\nคำทักทาย
+	Grid Table 1 Light	ตารางเส้นตาราง 1 สีอ่อน
+	Grid Table 4 – Blue	ตารางเส้นตาราง 4 – น้ำเงิน
+	Grid Table 4 – Green	ตารางเส้นตาราง 4 – เขียว
+	Grid Table 4 – Orange	ตารางเส้นตาราง 4 – ส้ม
+	Grid Table 4 – Purple	ตารางเส้นตาราง 4 – ม่วง
+	Gridlines	เส้นตาราง
+	Group	จัดกลุ่ม
+	Header	หัวกระดาษ
+	Header & Footer	หัวกระดาษและท้ายกระดาษ
+	Header Row	แถวหัวตาราง
+	Heading 1	หัวเรื่อง 1
+	Heading 2	หัวเรื่อง 2
+	Heading 3	หัวเรื่อง 3
+	Heading {n}	หัวเรื่อง {n}
+	Height:	ความสูง:
+	Help	วิธีใช้
+	Hide\nInk	ซ่อน\nหมึก
+	Hide White Space	ซ่อนพื้นที่ว่าง
+	Available in single-column Print Layout outside headers and footers.	ใช้ได้ในมุมมองเค้าโครงเหมือนพิมพ์แบบคอลัมน์เดียวเมื่อไม่ได้แก้ไขหัวกระดาษหรือท้ายกระดาษ
+	Highlight\nMerge Fields	เน้นสี\nเขตข้อมูลผสาน
+	Highlighter	ปากกาเน้นข้อความ
+	Home	หน้าแรก
+	Hyphenation	การตัดคำ
+	Icons	ไอคอน
+	Ignore All	ละเว้นทั้งหมด
+	Illustrations	ภาพประกอบ
+	Immersive	อ่านแบบเต็มตา
+	Immersive\nReader	ตัวอ่าน\nแบบเต็มตา
+	In Front of Text	หน้าข้อความ
+	In Line with Text	อยู่ในบรรทัดเดียวกับข้อความ
+	Increase Font Size	เพิ่มขนาดฟอนต์
+	Increase Indent	เพิ่มการเยื้อง
+	Indent	การเยื้อง
+	Index	ดัชนี
+	Info	ข้อมูล
+	Ink	หมึก
+	Ink\nReplay	เล่นซ้ำ\nหมึก
+	Ink to\nMath	หมึกเป็น\nคณิตศาสตร์
+	Ink to\nShape	หมึกเป็น\nรูปร่าง
+	Insert	แทรก
+	Insert\nAbove	แทรก\nด้านบน
+	Insert\nCaption	แทรก\nคำอธิบาย
+	Insert\nCitation	แทรก\nการอ้างอิง
+	Insert\nFootnote	แทรก\nเชิงอรรถ
+	Insert Below	แทรกด้านล่าง
+	Insert Caption…	แทรกคำอธิบาย…
+	Insert Citation	แทรกการอ้างอิง
+	Insert Columns to the Left	แทรกคอลัมน์ทางซ้าย
+	Insert Columns to the Right	แทรกคอลัมน์ทางขวา
+	Insert Endnote	แทรกอ้างอิงท้ายเรื่อง
+	Insert Index	แทรกดัชนี
+	Insert Left	แทรกทางซ้าย
+	Insert Merge\nField	แทรกเขต\nข้อมูลผสาน
+	Insert Right	แทรกทางขวา
+	Insert Rows Above	แทรกแถวด้านบน
+	Insert Rows Below	แทรกแถวด้านล่าง
+	Insert Table of Authorities	แทรกสารบัญแหล่งอ้างอิงทางกฎหมาย
+	Insert Table of Figures	แทรกสารบัญภาพ
+	Insert Table of Tables	แทรกสารบัญตาราง
+	Thai Report: Contents	รายงานวิชาการ: สารบัญ
+	Thai Report: List of Figures	รายงานวิชาการ: สารบัญภาพ
+	Thai Report: List of Tables	รายงานวิชาการ: สารบัญตาราง
+	Thai report layout (หน้า, สารบัญ (ต่อ))	รูปแบบรายงานวิชาการ (หน้า, สารบัญ (ต่อ))
+	Insert a new equation (Alt+=)	แทรกสมการใหม่ (Alt+=)
+	Intense Emphasis	เน้นมาก
+	Intense Quote	คำพูดเน้นมาก
+	Intense Reference	การอ้างอิงเน้นมาก
+	Interface\nTheme	ธีม\nหน้าจอ
+	Interface Theme	ธีมหน้าจอ
+	Italic	ตัวเอียง
+	Justify	จัดชิดขอบ
+	Keywords	คำสำคัญ
+	Labels	ป้ายชื่อ
+	Language	ภาษา
+	Lasso	บ่วงเลือก
+	Last Column	คอลัมน์สุดท้าย
+	Layout	เค้าโครง
+	Left	ซ้าย
+	Left Margin	ระยะขอบซ้าย
+	Left-to-Right Text Direction	ทิศทางข้อความจากซ้ายไปขวา
+	Left:	ซ้าย:
+	Line Numbers	หมายเลขบรรทัด
+	Line and Paragraph Spacing	ระยะห่างบรรทัดและย่อหน้า
+	Link	ลิงก์
+	Links	ลิงก์
+	Link…	ลิงก์…
+	List Paragraph	ย่อหน้ารายการ
+	List Table 3 – Blue	ตารางรายการ 3 – น้ำเงิน
+	List Table 3 – Green	ตารางรายการ 3 – เขียว
+	List Table 3 – Orange	ตารางรายการ 3 – ส้ม
+	List Table 3 – Purple	ตารางรายการ 3 – ม่วง
+	Local recovery is unavailable or still loading.	การกู้คืนในเครื่องใช้ไม่ได้ หรือยังโหลดอยู่
+	Location: {path}	ตำแหน่ง: {path}
+	Macros	แมโคร
+	Mailings	จดหมาย
+	Manage Sources	จัดการแหล่งข้อมูล
+	Margins	ระยะขอบ
+	Mark\nCitation	ทำเครื่องหมาย\nการอ้างอิง
+	Mark\nEntry	ทำเครื่องหมาย\nรายการ
+	Match Fields	จับคู่เขตข้อมูล
+	Merge	ผสาน
+	Merge Cells	ผสานเซลล์
+	More templates →	แม่แบบเพิ่มเติม →
+	Move Past\nCitation	ข้าม\nการอ้างอิง
+	Move with Text	ย้ายไปกับข้อความ
+	Multilevel List	รายการหลายระดับ
+	Multiple Pages	หลายหน้า
+	Print Preview	ตัวอย่างก่อนพิมพ์
+	Open Print Preview	เปิดตัวอย่างก่อนพิมพ์
+	Close Preview	ปิดตัวอย่าง
+	Page grid	ตารางหน้า
+	Plain Tables	ตารางธรรมดา
+	Grid Tables	ตารางแบบมีเส้น
+	List Tables	ตารางแบบรายการ
+	More	เพิ่มเติม
+	Continuous scroll	เลื่อนต่อเนื่อง
+	Facing pages	หน้าคู่
+	Facing pages with cover	หน้าคู่พร้อมปก
+	Fit pages	พอดีหน้า
+	Navigation Pane	บานหน้าต่างนำทาง
+	New	สร้าง
+	New\nComment	ข้อคิดเห็น\nใหม่
+	New\nWindow	หน้าต่าง\nใหม่
+	New Comment	ข้อคิดเห็นใหม่
+	Next	ถัดไป
+	Next Change	การเปลี่ยนแปลงถัดไป
+	Next Comment	ข้อคิดเห็นถัดไป
+	Next Footnote	เชิงอรรถถัดไป
+	Next Page	หน้าถัดไป
+	Next Record	ระเบียนถัดไป
+	No Spacing	ไม่มีระยะห่าง
+	Normal	ปกติ
+	Not saved yet	ยังไม่ได้บันทึก
+	Numbering	ลำดับเลข
+	Object	วัตถุ
+	One Page	หน้าเดียว
+	Open	เปิด
+	OpenDocument Text (*.odt)	ข้อความ OpenDocument (*.odt)
+	Options	ตัวเลือก
+	Orientation	แนวกระดาษ
+	Outline	เค้าร่าง
+	Outline Level	ระดับเค้าร่าง
+	Outlining	เค้าร่าง
+	Outline Tools	เครื่องมือเค้าร่าง
+	Promote to Heading 1	เลื่อนเป็นหัวเรื่อง 1
+	Demote to Body Text	ลดเป็นข้อความเนื้อหา
+	Body Text	ข้อความเนื้อหา
+	Level {n}	ระดับ {n}
+	All Levels	ทุกระดับ
+	Show Level	แสดงระดับ
+	Move Up	เลื่อนขึ้น
+	Move Down	เลื่อนลง
+	Collapse	ยุบ
+	Show Text Formatting	แสดงการจัดรูปแบบข้อความ
+	Show First Line Only	แสดงเฉพาะบรรทัดแรก
+	Close Outline\nView	ปิดมุมมอง\nเค้าร่าง
+	PDF document (*.pdf)	เอกสาร PDF (*.pdf)
+	Page\nBorders	เส้นขอบ\nหน้า
+	Page\nColor	สี\nหน้า
+	Page\nNumber	หมายเลข\nหน้า
+	Page Background	พื้นหลังหน้า
+	Page Break	ตัวแบ่งหน้า
+	Page Color	สีหน้า
+	Page Movement	การเลื่อนหน้า
+	Page Number	หมายเลขหน้า
+	Page Setup	ตั้งค่าหน้ากระดาษ
+	Page Width	ความกว้างหน้า
+	Page image (*.png)	ภาพหน้า (*.png)
+	Page {page} of {pages}	หน้า {page} จาก {pages}
+	Pages	หน้า
+	Paragraph	ย่อหน้า
+	Paragraph Spacing	ระยะห่างย่อหน้า
+	Paragraphs	ย่อหน้า
+	Paragraph…	ย่อหน้า…
+	Paste	วาง
+	Paste (⌘V)	วาง (⌘V)
+	Pen	ปากกา
+	Pencil	ดินสอ
+	Pens	ปากกา
+	Phonetic Guide	คำอ่านออกเสียง
+	Picture Content Control	ตัวควบคุมเนื้อหารูปภาพ
+	Pictures	รูปภาพ
+	Plain Table 1	ตารางธรรมดา 1
+	Plain Text Content Control	ตัวควบคุมเนื้อหาข้อความธรรมดา
+	Plain text (*.txt)	ข้อความธรรมดา (*.txt)
+	Position	ตำแหน่ง
+	Preview\nResults	แสดงตัวอย่าง\nผลลัพธ์
+	Preview Results	แสดงตัวอย่างผลลัพธ์
+	Previous	ก่อนหน้า
+	Previous Change	การเปลี่ยนแปลงก่อนหน้า
+	Previous Comment	ข้อคิดเห็นก่อนหน้า
+	Previous Page	หน้าก่อนหน้า
+	Previous Record	ระเบียนก่อนหน้า
+	Print	พิมพ์
+	Print\nLayout	เค้าโครง\nเหมือนพิมพ์
+	Print Layout	เค้าโครงเหมือนพิมพ์
+	Print Markup	พิมพ์มาร์กอัป
+	Proofing	การพิสูจน์อักษร
+	Properties	คุณสมบัติ
+	Protect	ป้องกัน
+	Protect Document	ป้องกันเอกสาร
+	Quick Parts	ส่วนด่วน
+	Quote	คำพูด
+	Read\nAloud	อ่าน\nออกเสียง
+	Read\nMode	โหมด\nการอ่าน
+	Navigation\nPane	บานหน้าต่าง\nนำทาง
+	Page\nWidth	ความกว้าง\nหน้า
+	Print\nPreview	ตัวอย่าง\nก่อนพิมพ์
+	Read Mode	โหมดการอ่าน
+	Recent	ล่าสุด
+	Recover	กู้คืน
+	Recover documents	กู้คืนเอกสาร
+	Redo	ทำซ้ำ
+	References	การอ้างอิง
+	Refresh	รีเฟรช
+	Reject	ปฏิเสธ
+	Rename Document	เปลี่ยนชื่อเอกสาร
+	Repeat Header Rows	ทำซ้ำแถวหัวตาราง
+	Repeating Section Content Control	ตัวควบคุมเนื้อหาส่วนที่ทำซ้ำ
+	Replace	แทนที่
+	Replay	เล่นซ้ำ
+	Research	ค้นคว้า
+	Researcher	ผู้ช่วยค้นคว้า
+	Reset Picture	รีเซ็ตรูปภาพ
+	Restore opens an unsaved copy. Your original file stays unchanged.	การกู้คืนจะเปิดสำเนาที่ยังไม่บันทึก ไฟล์ต้นฉบับของคุณไม่เปลี่ยนแปลง
+	Restrict\nEditing	จำกัด\nการแก้ไข
+	Review	ตรวจทาน
+	Reviewing Pane	บานหน้าต่างตรวจทาน
+	Rich Text Content Control	ตัวควบคุมเนื้อหาข้อความแบบมีรูปแบบ
+	Right Margin	ระยะขอบขวา
+	Right-to-Left Text Direction	ทิศทางข้อความจากขวาไปซ้าย
+	Right:	ขวา:
+	Rotate	หมุน
+	Rows & Columns	แถวและคอลัมน์
+	Ruler	ไม้บรรทัด
+	Rules	กฎ
+	Save	บันทึก
+	Save As	บันทึกเป็น
+	Save a copy in another format. Printing goes through a PDF you can print from any viewer.	บันทึกสำเนาเป็นรูปแบบอื่น การพิมพ์จะทำผ่าน PDF ที่สั่งพิมพ์ได้จากโปรแกรมดูใดก็ได้
+	Save the document to turn on AutoSave	บันทึกเอกสารเพื่อเปิดการบันทึกอัตโนมัติ
+	Save these pages as PDF…	บันทึกหน้าเหล่านี้เป็น PDF…
+	Scroll ribbon right	เลื่อนริบบอนไปทางขวา
+	Search	ค้นหา
+	Search commands and help	ค้นหาคำสั่งและวิธีใช้
+	Search for templates	ค้นหาแม่แบบ
+	Sections	ส่วน
+	Select	เลือก
+	Select\nRecipients	เลือก\nผู้รับ
+	Select Recipients	เลือกผู้รับ
+	Selection Pane	บานหน้าต่างการเลือก
+	Send Backward	ส่งลงหนึ่งชั้น
+	Set as Default	ตั้งเป็นค่าเริ่มต้น
+	Shading	แรเงา
+	Shapes	รูปร่าง
+	Share	แชร์
+	Show	แสดง
+	Show\nComments	แสดง\nข้อคิดเห็น
+	Show Notes	แสดงบันทึกย่อ
+	Show/Hide ¶	แสดง/ซ่อน ¶
+	Side\nto Side	เลื่อน\nด้านข้าง
+	Signature Line	บรรทัดลายเซ็น
+	Size	ขนาด
+	Crop	ครอบตัด
+	Size and Crop…	ขนาดและการครอบตัด…
+	Sort	เรียงลำดับ
+	Spacing	ระยะห่าง
+	Speech	เสียงพูด
+	Spelling &\nGrammar	การสะกด\nและไวยากรณ์
+	Split	แยก
+	Split Cells	แยกเซลล์
+	Split Table	แยกตาราง
+	Square	สี่เหลี่ยม
+	Start Mail\nMerge	เริ่มจดหมาย\nเวียน
+	Start Mail Merge	เริ่มจดหมายเวียน
+	Statistics	สถิติ
+	Strikethrough	ขีดทับ
+	Strong	เข้ม
+	Style: APA	รูปแบบ: APA
+	Style: {style}	รูปแบบ: {style}
+	Styles	สไตล์
+	Subject	เรื่อง
+	Subscript	ตัวห้อย
+	Subtitle	ชื่อรอง
+	Subtle Emphasis	เน้นเล็กน้อย
+	Subtle Reference	การอ้างอิงแบบบาง
+	Superscript	ตัวยก
+	Switch\nModes	สลับ\nโหมด
+	Symbol	สัญลักษณ์
+	Symbols	สัญลักษณ์
+	Synonyms	คำพ้องความหมาย
+	Table	ตาราง
+	Table Column Width	ความกว้างคอลัมน์ตาราง
+	Table Design	ออกแบบตาราง
+	Table Grid	เส้นตาราง
+	Table Layout	เค้าโครงตาราง
+	Table Properties	คุณสมบัติตาราง
+	Table Properties…	คุณสมบัติตาราง…
+	Table Row Height	ความสูงแถวตาราง
+	Table Style Options	ตัวเลือกสไตล์ตาราง
+	Table Styles	สไตล์ตาราง
+	Modify Table Style…	แก้ไขสไตล์ตาราง…
+	New Table Style…	สไตล์ตารางใหม่…
+	Delete Table Style	ลบสไตล์ตาราง
+	Table of\nContents	สารบัญ
+	Table of Authorities	สารบัญแหล่งอ้างอิงทางกฎหมาย
+	Table of Contents	สารบัญ
+	Tables	ตาราง
+	Tabs	แท็บ
+	Templates	แม่แบบ
+	Text	ข้อความ
+	Text\nBox	กล่อง\nข้อความ
+	Text\nDirection	ทิศทาง\nข้อความ
+	Text Boundaries	ขอบเขตข้อความ
+	Text Direction	ทิศทางข้อความ
+	Text Effects and Typography	เอฟเฟกต์ข้อความและการพิมพ์
+	Text Highlight Color	สีเน้นข้อความ
+	Thai Distribution	กระจายแบบไทย
+	Theme Colors	สีของธีม
+	Theme Fonts	ฟอนต์ของธีม
+	Themes	ธีม
+	Thesaurus	อรรถาภิธาน
+	Thickness	ความหนา
+	Through	ทะลุผ่าน
+	Tight	ชิด
+	Title	ชื่อเรื่อง
+	Toggle Field Codes	สลับรหัสเขตข้อมูล
+	Tools	เครื่องมือ
+	Top Margin	ระยะขอบบน
+	Top and Bottom	บนและล่าง
+	Total Row	แถวผลรวม
+	Track\nChanges	ติดตาม\nการเปลี่ยนแปลง
+	Tracking	การติดตาม
+	Translate	แปลภาษา
+	Underline	ขีดเส้นใต้
+	Undo History	ประวัติการเลิกทำ
+	Undo {action}	เลิกทำ {action}
+	Unlink\nCitations	ยกเลิกลิงก์\nการอ้างอิง
+	Update Field	อัปเดตเขตข้อมูล
+	Update Index	อัปเดตดัชนี
+	Update Table	อัปเดตตาราง
+	Update Table of Figures	อัปเดตสารบัญภาพ
+	Update Table of Tables	อัปเดตสารบัญตาราง
+	Vertical	แนวตั้ง
+	View	มุมมอง
+	View Alt Text…	ดูข้อความแสดงแทน…
+	View Gridlines	ดูเส้นตาราง
+	Views	มุมมอง
+	Voice	เสียง
+	Watermark	ลายน้ำ
+	Web\nLayout	เค้าโครง\nเว็บ
+	Web Layout	เว็บ
+	Web page (*.html)	หน้าเว็บ (*.html)
+	Width:	ความกว้าง:
+	Window	หน้าต่าง
+	Word 2003 XML Document (*.xml)	เอกสาร XML ของ Word 2003 (*.xml)
+	Word Count	นับคำ
+	Word XML Document (*.xml)	เอกสาร XML ของ Word (*.xml)
+	Word document (*.docx)	เอกสาร Word (*.docx)
+	Words	คำ
+	Wrap\nText	ตัด\nข้อความ
+	Wrap Text	ตัดข้อความ
+	Write & Insert Fields	เขียนและแทรกเขตข้อมูล
+	Zoom	ย่อ/ขยาย
+	Zoom In	ขยาย
+	Zoom Out	ย่อ
+	pt	พ.
+	Make a QR Code from a Link	สร้างคิวอาร์โค้ดจากลิงก์
+	Paste a web link, an e-mail address or any text	วางลิงก์เว็บ อีเมล หรือข้อความอะไรก็ได้
+	Small	เล็ก
+	Medium	กลาง
+	Large	ใหญ่
+	cm	ซม.
+	in	นิ้ว
+	Black color	สีดำ
+	Navy color	สีน้ำเงินเข้ม
+	Dark red color	สีแดงเข้ม
+	Dark green color	สีเขียวเข้ม
+	Show the link as text under the QR code	แสดงลิงก์เป็นตัวหนังสือใต้คิวอาร์
+	Scan to go to	สแกนแล้วไปที่
+	Copy Picture	คัดลอกรูป
+	Save as File	บันทึกเป็นไฟล์
+	PNG Picture	รูปภาพ PNG
+	Works everywhere: chat apps, the web	ใช้ได้ทั่วไป ส่งไลน์ แปะเว็บ
+	SVG Vector Picture	ภาพเวกเตอร์ SVG
+	Sharp at any size, good for print	ขยายเท่าไรก็คม เหมาะกับงานพิมพ์
+	Insert in Document	แทรกลงในเอกสาร
+	Type or paste a link	พิมพ์หรือวางลิงก์
+	This text is too long for a QR code	ข้อความนี้ยาวเกินกว่าจะทำเป็นคิวอาร์โค้ด
+	The link is very long: the QR code will be dense and hard to scan	ลิงก์ยาวมาก คิวอาร์จะแน่นและสแกนยาก
+	Make a QR code from a link, then insert it in the document or save it as a file	สร้างคิวอาร์โค้ดจากลิงก์ แล้วแทรกลงเอกสารหรือบันทึกเป็นไฟล์
+	QR\nCode	คิวอาร์\nโค้ด
+	QR Code	คิวอาร์โค้ด
+	Make QR Code	สร้างคิวอาร์โค้ด
+	Copied the QR code	คัดลอกคิวอาร์โค้ดแล้ว
+preview	Title	ชื่อเรื่อง
+template	Blank document	เอกสารเปล่า
+template	Letter	จดหมาย
+template	Official memo	บันทึกข้อความ
+template	Report	รายงาน
+template	Résumé	ประวัติย่อ
+template	Studio handbook (sample)	คู่มือสตูดิโอ (ตัวอย่าง)
+template	Temple accounts, form 1: cash	บัญชีวัด แบบที่ 1 รายรับ-รายจ่าย (เงินสด)
+template	Temple accounts, form 2: bank account	บัญชีวัด แบบที่ 2 รายรับ-รายจ่าย (บัญชีธนาคาร)
+template	Temple accounts, form 3: balance report	บัญชีวัด แบบที่ 3 รายงานคงเหลือ
+	{count} of {total} pages will print	จะพิมพ์ {count} จาก {total} หน้า
+	{group} settings	การตั้งค่า{group}
+	{words} words	{words} คำ
+	{selected} of {words} words	{selected} จาก {words} คำ
+	Good afternoon	สวัสดีตอนบ่าย
+	Good evening	สวัสดีตอนเย็น
+	Saved	บันทึกแล้ว
+	Not saved	ยังไม่ได้บันทึก
+	General	ทั่วไป
+	Display	การแสดงผล
+	Advanced	ขั้นสูง
+	Proofing language	ภาษาที่ใช้พิสูจน์อักษร
+	Interface language	ภาษาของหน้าจอ
+	Interface language:	ภาษาของหน้าจอ:
+	Automatic ({language})	อัตโนมัติ ({language})
+	Automatic follows your system's language. Menus and commands change; your documents don't.	อัตโนมัติจะใช้ภาษาของระบบ เมนูและคำสั่งจะเปลี่ยนไป แต่เอกสารของคุณไม่เปลี่ยน
+	Clear all	ล้างทั้งหมด
+	Take every document off this list. The files stay where they are.	นำเอกสารทั้งหมดออกจากรายการนี้ ตัวไฟล์ยังอยู่ที่เดิม
+	KhianKrub doesn't remember the documents you open. Turn it on in File › Options › Advanced.	เขียนครับไม่ได้จดจำเอกสารที่คุณเปิด เปิดใช้ได้ที่ ไฟล์ › ตัวเลือก › ขั้นสูง
+	Remove from list	นำออกจากรายการ
+	Remember recently opened documents	จดจำเอกสารที่เปิดล่าสุด
+	Off, File › Home and Open list no documents, and the list is cleared.	เมื่อปิด หน้าแรกและหน้าเปิดในเมนูไฟล์จะไม่แสดงเอกสาร และรายการจะถูกล้าง
+	Check for\nUpdates	ตรวจหา\nการอัปเดต
+	KhianKrub {version} is available.	มี KhianKrub {version} ให้ดาวน์โหลดแล้ว
+	Download	ดาวน์โหลด
+	Skip this version	ข้ามเวอร์ชันนี้
+	Check for updates when KhianKrub starts	ตรวจหาการอัปเดตเมื่อเปิดเขียนครับ
+	Once a day, KhianKrub asks GitHub whether a newer version has been released, and offers the download. Nothing is sent but the request itself.	วันละครั้ง เขียนครับจะถาม GitHub ว่ามีเวอร์ชันใหม่หรือไม่ และเสนอให้ดาวน์โหลด โดยไม่ส่งข้อมูลอื่นนอกจากคำขอนี้
+	KhianKrub {version} is the latest version.	KhianKrub {version} เป็นเวอร์ชันล่าสุดแล้ว
+	Couldn't check for updates: {error}	ตรวจหาการอัปเดตไม่ได้: {error}
+	Couldn't open {path}: {error}	เปิด {path} ไม่ได้: {error}
+	Checking for updates…	กำลังตรวจหาการอัปเดต…
+	Check for Updates	ตรวจหาการอัปเดต
+	You're up to date	ไม่มีการอัปเดตใหม่
+	Couldn't check for updates	ตรวจหาการอัปเดตไม่ได้
+	Check the internet connection, then try again from Help › Check for Updates.	ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต แล้วลองอีกครั้งที่ วิธีใช้ › ตรวจหาการอัปเดต
+	You have {version}. The download page has what's new and how to install it.	เวอร์ชันที่คุณใช้อยู่คือ {version} หน้าดาวน์โหลดมีรายละเอียดสิ่งที่เปลี่ยนแปลงและวิธีติดตั้ง
+	Later	ไว้ทีหลัง
+	OK	ตกลง
+	Cancel	ยกเลิก
+	Updates	การอัปเดต
+	Check for updates automatically?	ตรวจหาการอัปเดตโดยอัตโนมัติไหม
+	KhianKrub can ask GitHub once a day, when it starts, whether a newer version has been released, and offer the download.	เขียนครับถาม GitHub ได้วันละครั้งตอนเปิดโปรแกรม ว่ามีเวอร์ชันใหม่ออกมาหรือไม่ และเสนอให้ดาวน์โหลด
+	Only that request is sent: no documents, names or other information. You can change this in File › Options › General.	ส่งเพียงคำขอนั้นเท่านั้น ไม่มีเอกสาร ชื่อ หรือข้อมูลอื่น เปลี่ยนการตั้งค่านี้ได้ที่ ไฟล์ › ตัวเลือก › ทั่วไป
+	Don't Check	ไม่ตรวจหา
+	Check Automatically	ตรวจหาอัตโนมัติ
+	Top band colour:	สีแถบด้านบน:
+	Background:	พื้นหลัง:
+	Navy	น้ำเงิน
+	Teal	เขียวหัวเป็ด
+	Forest green	เขียวป่า
+	Plum	ม่วง
+	Maroon	แดงเลือดหมู
+	Graphite	เทาเข้ม
+	None	ไม่มี
+	Prajam Yam	ประจำยาม
+	Krajang	กระจัง
+	Kan Khod	ก้านขด
+	Pikul flowers	ดอกพิกุล
+	Pha khao ma	ผ้าขาวม้า
+	Navigation	การนำทาง
+	Headings	หัวเรื่อง
+	Results	ผลลัพธ์
+	Search document	ค้นหาในเอกสาร
+	Page {page}	หน้า {page}
+
+	Use system interface fonts	ใช้ฟอนต์ระบบสำหรับเมนู
+	Your browser may ask for access to local fonts. Font files stay on this computer.	เบราว์เซอร์อาจขออนุญาตเข้าถึงฟอนต์ในเครื่อง ไฟล์ฟอนต์จะอยู่ในคอมพิวเตอร์เครื่องนี้
+	This browser cannot load system interface fonts. Bundled interface fonts are used.	เบราว์เซอร์นี้ไม่รองรับการโหลดฟอนต์ระบบสำหรับเมนู จึงใช้ฟอนต์ที่มาพร้อมโปรแกรม
+	Available system interface fonts are now in use.	กำลังใช้ฟอนต์ระบบสำหรับเมนูที่มีอยู่ในเครื่อง
+	System interface fonts were not available. Bundled interface fonts are used.	ไม่พบฟอนต์ระบบสำหรับเมนู จึงใช้ฟอนต์ที่มาพร้อมโปรแกรม
+	Recovery on this device	การกู้คืนในอุปกรณ์นี้
+	Keep recovery drafts on this device	เก็บฉบับกู้คืนในอุปกรณ์นี้
+	Drafts stay in this browser. Clearing site data can remove them. On shared devices, discard drafts when finished.	ฉบับกู้คืนเก็บในเบราว์เซอร์นี้ การล้างข้อมูลเว็บไซต์อาจลบฉบับกู้คืน หากใช้อุปกรณ์ร่วมกับผู้อื่น ควรลบฉบับกู้คืนเมื่อใช้งานเสร็จ
+	Turning recovery off stops new snapshots; existing drafts remain until discarded.	เมื่อปิดการกู้คืน โปรแกรมจะหยุดบันทึกฉบับใหม่ ฉบับเดิมจะอยู่จนกว่าจะเลือกทิ้ง
+	Manage recovery drafts	จัดการฉบับกู้คืน
+	Recovery drafts are available on this device.	พบฉบับกู้คืนในอุปกรณ์นี้
+	Drafts are kept on this device	ฉบับร่างจะเก็บไว้ในอุปกรณ์นี้
+	Saving draft on this device…	กำลังบันทึกฉบับร่างในอุปกรณ์นี้…
+	Draft saved on this device	บันทึกฉบับร่างในอุปกรณ์นี้แล้ว
+	Drafts are off	ปิดการเก็บฉบับร่างอยู่
+	Draft not saved—download a copy now	บันทึกฉบับร่างไม่ได้ กรุณาดาวน์โหลดสำเนาทันที
+	Protected document: save a copy manually	เอกสารที่มีรหัสผ่าน: กรุณาบันทึกสำเนาด้วยตนเอง
+	The current document changed. Choose Restore again.	เอกสารปัจจุบันเปลี่ยนไปแล้ว กรุณาเลือกกู้คืนอีกครั้ง
+	draft	ฉบับร่าง
+	Recovery drafts on this device	ฉบับกู้คืนในอุปกรณ์นี้
+	Recovery does not update your original file or Google Drive. Downloads do not delete drafts.	การกู้คืนไม่เปลี่ยนไฟล์ต้นฉบับหรือไฟล์ใน Google Drive การดาวน์โหลดจะไม่ลบฉบับกู้คืน
+	Working…	กำลังดำเนินการ…
+	Refresh drafts	โหลดรายการใหม่
+	No recovery drafts on this device.	ไม่มีฉบับกู้คืนในอุปกรณ์นี้
+	Download a copy	ดาวน์โหลดสำเนา
+	Restore previous copy	กู้คืนฉบับก่อนหน้า
+	Permanently discard this recovery draft and its previous copy?	ทิ้งฉบับกู้คืนนี้และฉบับก่อนหน้าอย่างถาวรหรือไม่
+	Discard draft	ทิ้งฉบับกู้คืน
+	The latest copy could not be read. The previous copy was recovered.	อ่านฉบับล่าสุดไม่ได้ จึงกู้คืนจากฉบับก่อนหน้า
+	Recovery download started. The draft has been kept.	เริ่มดาวน์โหลดสำเนากู้คืนแล้ว โดยยังเก็บฉบับกู้คืนไว้
+	Checking this browser's storage…	กำลังตรวจสอบพื้นที่เก็บข้อมูลของเบราว์เซอร์…
+	Could not complete the recovery action.	ดำเนินการกับฉบับกู้คืนไม่สำเร็จ
+	Restore	กู้คืน
+	Discard	ทิ้ง
+	Report a problem	แจ้งปัญหา
+	Tell the developer about a problem (opens a form)	แจ้งปัญหาให้ผู้พัฒนาทราบ (เปิดแบบฟอร์ม)
+
+	A free word processor for Thai and English.\nBased on WordCraft by the ArtCraft team. Fork by Chanon Sarasuk.	โปรแกรมประมวลผลคำฟรีสำหรับภาษาไทยและภาษาอังกฤษ\nพัฒนาจาก WordCraft โดยทีม ArtCraft ปรับปรุงโดย Chanon Sarasuk
+	Restart at 1	เริ่มใหม่ที่ 1
+	Continue Numbering	กำหนดลำดับเลขต่อเนื่อง
+	Modify Multilevel List…	แก้ไขรายการหลายระดับ…
+	Define New Multilevel List…	กำหนดรายการหลายระดับใหม่…
+
+	Disconnect Google Drive	ยกเลิกการเชื่อมต่อ Google Drive
+	Google Drive disconnected.	ยกเลิกการเชื่อมต่อ Google Drive แล้ว
+	Could not disconnect Google Drive. Check your connection and try again.	ไม่สามารถยกเลิกการเชื่อมต่อ Google Drive ได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองใหม่
+	Google Drive connection changed. Reopen the Drive file before saving back to it.	การเชื่อมต่อ Google Drive เปลี่ยนไป โปรดเปิดไฟล์จาก Drive อีกครั้งก่อนบันทึกกลับไปยังไฟล์เดิม
+	Could not restore Google Drive. Check your connection and try again.	ไม่สามารถกู้คืนการเชื่อมต่อ Google Drive ได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองใหม่
+# File › Home on the web: drafts kept in the browser
+	Drafts on this device	ฉบับร่างในอุปกรณ์นี้
+	Kept only in this browser on this device. Save to Google Drive or download a copy to keep it anywhere else.	เก็บไว้เฉพาะในเบราว์เซอร์ของอุปกรณ์นี้ บันทึกลง Google Drive หรือดาวน์โหลดสำเนา หากต้องการเก็บไว้ที่อื่น
+	Kept only in this browser on this device. Download a copy to keep it anywhere else.	เก็บไว้เฉพาะในเบราว์เซอร์ของอุปกรณ์นี้ ดาวน์โหลดสำเนา หากต้องการเก็บไว้ที่อื่น
+	This browser may remove drafts by itself: when it runs short of space, after a long time without a visit, or when a private window closes.	เบราว์เซอร์อาจลบฉบับร่างเอง เมื่อพื้นที่ไม่พอ เมื่อไม่ได้เข้าใช้เป็นเวลานาน หรือเมื่อปิดหน้าต่างส่วนตัว
+	Saved on this device	บันทึกในอุปกรณ์นี้แล้ว
+	Recovery is off. Turn it on in File › Options › General.	ปิดการกู้คืนอยู่ เปิดได้ที่ ไฟล์ › ตัวเลือก › ทั่วไป
+	Loading drafts…	กำลังโหลดฉบับร่าง…
+	Documents you write here are kept in this browser, so you can pick up where you left off.	เอกสารที่เขียนที่นี่จะเก็บไว้ในเบราว์เซอร์นี้ กลับมาเขียนต่อได้ทุกเมื่อครับ
+	More options	ตัวเลือกเพิ่มเติม
+	Keep writing	เขียนต่อ
+	Discard draft…	ทิ้งฉบับร่าง…
+	Untitled document	เอกสารไม่มีชื่อ
+# Web start screen
+	KhianKrub	เขียนครับ
+	KrubOffice apps	แอปของ KrubOffice
+	KhitKrub	คิดครับ
+	PhutKrub	พูดครับ
+	Documents	เอกสาร
+	Coming soon	รอว่างก่อนนะครับ
+	Here	ที่นี่
+	See all apps at kruboffice.app	ดูแอปทั้งหมดที่ kruboffice.app
+	Open file	เปิดไฟล์
+	Hello! What would you like to write?	สวัสดีครับ เริ่มเขียนอะไรดีครับ
+	Pick a template, or pick up a draft where you left off.	เลือกแม่แบบ หรือกลับไปเขียนต่อจากฉบับร่างที่ค้างไว้นะครับ
+	Spreadsheets	ตารางคำนวณ
+	Presentations	งานนำเสนอ
+	Increase	เพิ่ม
+	Decrease	ลด
+	Saving…	กำลังบันทึก…
+	Do you want to save changes to {name}?	ต้องการบันทึกการเปลี่ยนแปลงใน {name} หรือไม่
+	Your changes will be lost if you don't save them.	หากไม่บันทึก การเปลี่ยนแปลงจะหายไป
+	Don't Save	ไม่บันทึก
+	Couldn't save {name}, so it is still open and nothing was lost: {error}	บันทึก {name} ไม่สำเร็จ เอกสารยังเปิดอยู่และไม่มีอะไรหายไป: {error}
+	(as the paragraph)	(ตามย่อหน้า)
+	(no style)	(ไม่มีสไตล์)
+	(none)	(ไม่มี)
+	(normal text)	(ข้อความปกติ)
+	1/4 Em Space	ช่องว่าง 1/4 เอ็ม
+	3-D	สามมิติ
+	Add	เพิ่ม
+	Add line numbering	ใส่หมายเลขบรรทัด
+	Add tab stop at:	เพิ่มแท็บหยุดที่:
+	Address:	ที่อยู่:
+	Aligned at:	จัดตำแหน่งที่:
+	Alignment:	การจัดแนว:
+	All caps	ตัวพิมพ์ใหญ่ทั้งหมด
+	Allow row to break across pages	ให้แถวแยกข้ามหน้าได้
+	Animate the caret (it glides and fades)	เคลื่อนไหวเคอร์เซอร์ (เลื่อนนุ่มนวลและกะพริบแบบจาง)
+	Animation	ภาพเคลื่อนไหว
+	Animation effects:	เอฟเฟกต์ภาพเคลื่อนไหว:
+	Anyone who opens the document will need this password.	ทุกคนที่เปิดเอกสารนี้ต้องใช้รหัสผ่านนี้
+	Apply	นำไปใช้
+	Apply to:	นำไปใช้กับ:
+	Arabic	อาหรับ
+	As Recommended	ตามที่แนะนำ
+	As you type	ขณะพิมพ์
+	Asian Typography	การพิมพ์อักษรเอเชีย
+	At least	อย่างน้อย
+	Auto	อัตโนมัติ
+	Auto ({percent}%)	อัตโนมัติ ({percent}%)
+	AutoCorrect	แก้ไขอัตโนมัติ
+	AutoFormat As You Type	จัดรูปแบบอัตโนมัติขณะพิมพ์
+	AutoSave documents you have saved in KhianKrub	บันทึกอัตโนมัติสำหรับเอกสารที่เคยบันทึกในเขียนครับแล้ว
+	AutoSave writes your changes to the file a moment after you stop typing.	บันทึกอัตโนมัติจะเขียนการเปลี่ยนแปลงลงไฟล์หลังจากคุณหยุดพิมพ์ครู่หนึ่ง
+	Automatic	อัตโนมัติ
+	Automatic ({region})	อัตโนมัติ ({region})
+	Automatically hyphenate document	ตัดคำในเอกสารโดยอัตโนมัติ
+	Balloons	บอลลูน
+	Below the item	ใต้รายการ
+	Between	ระหว่าง
+	Bookmark name:	ชื่อที่คั่นหน้า:
+	Borders and Shading	เส้นขอบและแรเงา
+	Bottom	ล่าง
+	Bottom edge	ขอบล่าง
+	Bottom of Page	ด้านล่างของหน้า
+	Bottom:	ล่าง:
+	Box	กล่อง
+	Built-in style	สไตล์ในตัว
+	Built-in styles can't be deleted.	ลบสไตล์ในตัวไม่ได้
+	By author	ตามผู้เขียน
+	By:	โดย:
+	Capitalize first letter of sentences	ขึ้นต้นประโยคด้วยตัวพิมพ์ใหญ่
+	Capitalize first letter of table cells	ขึ้นต้นเซลล์ตารางด้วยตัวพิมพ์ใหญ่
+	Capitalize names of days	ขึ้นต้นชื่อวันด้วยตัวพิมพ์ใหญ่
+	Caption	คำอธิบายภาพ
+	Caption text	ข้อความคำอธิบายภาพ
+	Caption:	คำอธิบายภาพ:
+	Cell	เซลล์
+	Changed lines:	บรรทัดที่เปลี่ยน:
+	Character	อักขระ
+	Character code:	รหัสอักขระ:
+	Characters (no spaces)	อักขระ (ไม่รวมช่องว่าง)
+	Characters (with spaces)	อักขระ (รวมช่องว่าง)
+	Characters per line:	อักขระต่อบรรทัด:
+	Check spelling as you type	ตรวจการสะกดขณะพิมพ์
+	Chinese (Simplified)	จีน (ตัวย่อ)
+	Chinese (Traditional)	จีน (ตัวเต็ม)
+	Clear	ล้าง
+	Clear All	ล้างทั้งหมด
+	Click level to modify:	คลิกระดับที่จะปรับ:
+	Col #:	คอลัมน์ที่:
+	Color:	สี:
+	Column	คอลัมน์
+	Confirm password:	ยืนยันรหัสผ่าน:
+	Continuous	ต่อเนื่อง
+	Continuous numbering	ลำดับเลขต่อเนื่อง
+	Copyright	ลิขสิทธิ์
+	Correct TWo INitial CApitals	แก้คำที่ขึ้นต้นด้วยตัวพิมพ์ใหญ่สองตัว
+	Correct accidental usage of cAPS LOCK key	แก้การกดปุ่ม Caps Lock ค้างไว้โดยไม่ตั้งใจ
+	Count by:	นับทีละ:
+	Count words in text boxes and notes	นับคำในกล่องข้อความและเชิงอรรถด้วย
+	Create New Style	สร้างสไตล์ใหม่
+	Croatian	โครเอเชีย
+	Custom	กำหนดเอง
+	Custom Watermark	ลายน้ำแบบกำหนดเอง
+	Custom dictionary	พจนานุกรมของคุณ
+	Custom mark:	เครื่องหมายกำหนดเอง:
+	Customize	ปรับแต่ง
+	Customize…	ปรับแต่ง…
+	Czech	เช็ก
+	Danish	เดนมาร์ก
+	Dark page (white text on black)	หน้ามืด (ตัวอักษรขาวบนพื้นดำ)
+	Default cell margins	ระยะขอบเซลล์เริ่มต้น
+	Default tab stops:	แท็บหยุดเริ่มต้น:
+	Define New Multilevel List	กำหนดรายการหลายระดับใหม่
+	Modify Multilevel List	แก้ไขรายการหลายระดับ
+	Delete Label	ลบป้ายชื่อ
+	Deletions:	ส่วนที่ลบ:
+	Detect language automatically	ตรวจหาภาษาโดยอัตโนมัติ
+	Diagonal	แนวทแยง
+	Dictionaries	พจนานุกรม
+	Dictionaries folder:	โฟลเดอร์พจนานุกรม:
+	Direction:	ทิศทาง:
+	Distance:	ระยะ:
+	Do not check spelling or grammar	ไม่ตรวจการสะกดหรือไวยากรณ์
+	Document Grid	เส้นตารางเอกสาร
+	Document name	ชื่อเอกสาร
+	Don't add space between paragraphs of the same style	ไม่เว้นระยะระหว่างย่อหน้าที่ใช้สไตล์เดียวกัน
+	Don't hyphenate	ไม่ตัดคำ
+	Don't show on the first page of the section	ไม่แสดงในหน้าแรกของส่วน
+	Double Closing Quote	อัญประกาศคู่ปิด
+	Double Opening Quote	อัญประกาศคู่เปิด
+	Dutch	ดัตช์
+	Ellipsis	จุดไข่ปลา
+	Em Dash	ขีดยาว (เอ็ม)
+	Em Space	ช่องว่างเอ็ม
+	En Dash	ขีดกลาง (เอ็น)
+	En Space	ช่องว่างเอ็น
+	Encrypt with Password	เข้ารหัสด้วยรหัสผ่าน
+	End of document	ท้ายเอกสาร
+	Endnotes	อ้างอิงท้ายเรื่อง
+	English (United Kingdom)	อังกฤษ (สหราชอาณาจักร)
+	Enter formatting for number:	ใส่รูปแบบของตัวเลข:
+	Enter page number:	ใส่หมายเลขหน้า:
+	Equal column width	ความกว้างคอลัมน์เท่ากัน
+	Estonian	เอสโตเนีย
+	Exceptions…	ข้อยกเว้น…
+	Existing File or Web Page	ไฟล์หรือเว็บเพจที่มีอยู่
+	Fill	เติมสี
+	Find Next	ค้นหาถัดไป
+	Find and Replace	ค้นหาและแทนที่
+	Find what:	ค้นหา:
+	Finnish	ฟินแลนด์
+	Follow number with:	ตามหลังตัวเลขด้วย:
+	Font color:	สีตัวอักษร:
+	Font:	ฟอนต์:
+	Footnote and Endnote	เชิงอรรถและอ้างอิงท้ายเรื่อง
+	For which item:	สำหรับรายการ:
+	Formatting	การจัดรูปแบบ
+	Formatting exceptions	ข้อยกเว้นการจัดรูปแบบ
+	Formatting marks	เครื่องหมายจัดรูปแบบ
+	French (France)	ฝรั่งเศส (ฝรั่งเศส)
+	From text:	ห่างจากข้อความ:
+	From:	จาก:
+	German (Germany)	เยอรมัน (เยอรมนี)
+	Go To	ไปที่
+	Go to what:	ไปที่:
+	Greek	กรีก
+	Grey boxes are level numbers; add one from Include level number from. Type anything around them, such as a dot or ข้อ.	กล่องสีเทาคือเลขของระดับ เพิ่มได้จาก "ใส่เลขระดับจาก" พิมพ์อะไรรอบ ๆ ได้ เช่น จุด หรือคำว่า ข้อ
+	Heading	หัวเรื่อง
+	Heading text	ข้อความหัวเรื่อง
+	Hebrew	ฮีบรู
+	Hidden	ซ่อน
+	Hidden bookmarks	ที่คั่นหน้าที่ซ่อนอยู่
+	Hidden text	ข้อความที่ซ่อน
+	Hide from style lists	ซ่อนจากรายการสไตล์
+	Horizontal	แนวนอน
+	Hunspell .aff and .dic files here (pl_PL, pt_BR, it_IT, hr_HR, tr_TR) are used before the system's.	ไฟล์ Hunspell .aff และ .dic ในโฟลเดอร์นี้ (pl_PL, pt_BR, it_IT, hr_HR, tr_TR) จะถูกใช้ก่อนของระบบ
+	Hyphenate words in CAPS	ตัดคำที่เป็นตัวพิมพ์ใหญ่ด้วย
+	Hyphenation zone:	ช่วงตัดคำ:
+	Ignore web and file addresses	ข้ามที่อยู่เว็บและไฟล์
+	Ignore words in capitals	ข้ามคำที่เป็นตัวพิมพ์ใหญ่
+	Ignore words with numbers	ข้ามคำที่มีตัวเลข
+	In the margin	ในระยะขอบ
+	Inches	นิ้ว
+	Centimeters	เซนติเมตร
+	Millimeters	มิลลิเมตร
+	Points	พอยต์
+	Picas	ไพคา
+	Include page numbers	ใส่หมายเลขหน้า
+	Indent from left:	เยื้องจากซ้าย:
+	Indentation	การเยื้อง
+	Indents and Spacing	การเยื้องและระยะห่าง
+	Initials:	อักษรย่อ:
+	Insert Footnote	แทรกเชิงอรรถ
+	Insert Hyperlink	แทรกไฮเปอร์ลิงก์
+	Insert Table	แทรกตาราง
+	Insert reference to:	แทรกการอ้างอิงถึง:
+	Insertions and Deletions	ส่วนที่แทรกและลบ
+	Insertions:	ส่วนที่แทรก:
+	Interface	ส่วนติดต่อผู้ใช้
+	Interface size:	ขนาดเมนู:
+	Interface theme:	ธีมของโปรแกรม:
+	Italian	อิตาลี
+	Japanese	ญี่ปุ่น
+	Keep lines together	เก็บบรรทัดไว้ด้วยกัน
+	Keep the password somewhere safe: without it nobody, KhianKrub included, can open the document. Leave both boxes empty to remove the password.	เก็บรหัสผ่านไว้ในที่ปลอดภัย หากไม่มีรหัสผ่าน จะไม่มีใครเปิดเอกสารได้ รวมทั้งเขียนครับเอง เว้นว่างทั้งสองช่องเพื่อเอารหัสผ่านออก
+	Keep with next	อยู่กับย่อหน้าถัดไป
+	Keyboard shortcuts:	แป้นพิมพ์ลัด:
+	Korean	เกาหลี
+	Label:	ป้ายชื่อ:
+	Landscape	แนวนอน
+	Leave out the date and time of comments and tracked changes when saving	ไม่บันทึกวันที่และเวลาของข้อคิดเห็นและการติดตามการเปลี่ยนแปลงลงไฟล์
+	Leave the label out of the caption	ไม่ใส่ป้ายชื่อในคำอธิบายภาพ
+	Left-to-right	ซ้ายไปขวา
+	Legal style numbering	ลำดับเลขแบบเอกสารกฎหมาย
+	Levels:	ระดับ:
+	Light	สว่าง
+	Limit consecutive hyphens to:	จำกัดยัติภังค์ติดกันไม่เกิน:
+	Line and Page Breaks	การแบ่งบรรทัดและหน้า
+	Line between	เส้นคั่นกลาง
+	Line spacing:	ระยะห่างบรรทัด:
+	Lines	บรรทัด
+	Lines and characters	บรรทัดและอักขระ
+	Lines only	บรรทัดเท่านั้น
+	Lines per page:	บรรทัดต่อหน้า:
+	Link entries to their headings	ลิงก์รายการไปยังหัวเรื่อง
+	Link level to style:	ลิงก์ระดับกับสไตล์:
+	Link to:	ลิงก์ไปยัง:
+	List name:	ชื่อรายการ:
+	Location	ตำแหน่ง
+	Makes the ribbon, menus and dialogs larger or smaller. Auto follows your system's display scaling; 100% is one screen pixel per point. Document zoom is separate.	ปรับขนาดริบบิ้น เมนู และกล่องโต้ตอบให้ใหญ่หรือเล็กลง อัตโนมัติจะตามการปรับขนาดหน้าจอของระบบ 100% คือหนึ่งพิกเซลต่อหนึ่งพอยต์ การย่อ/ขยายเอกสารตั้งแยกกัน
+	Manage Styles	จัดการสไตล์
+	Manual…	กำหนดเอง…
+	Many pages	หลายหน้า
+	Mark grammar errors as you type	ทำเครื่องหมายข้อผิดพลาดไวยากรณ์ขณะพิมพ์
+	Mark selected text as:	ทำเครื่องหมายข้อความที่เลือกเป็น:
+	Match case	ตรงตามตัวพิมพ์ใหญ่-เล็ก
+	Math AutoCorrect	แก้ไขสมการอัตโนมัติ
+	Measured from the right edge to the end of the number.	วัดจากขอบขวาถึงท้ายตัวเลข
+	Measured to the baseline of the number.	วัดถึงเส้นฐานของตัวเลข
+	Measurement units:	หน่วยวัด:
+	Mirror indents	เยื้องแบบสะท้อน
+	Mirror margins	ระยะขอบแบบสะท้อน
+	Modify…	ปรับเปลี่ยน…
+	Moved objects snap to the page's edges and centre, the margins and other objects. Hold Alt to move freely.	วัตถุที่ย้ายจะดูดเข้าหาขอบและกึ่งกลางหน้า ระยะขอบ และวัตถุอื่น กด Alt ค้างไว้เพื่อย้ายได้อิสระ
+	Name	ชื่อ
+	Name:	ชื่อ:
+	New Label…	ป้ายชื่อใหม่…
+	New Style…	สไตล์ใหม่…
+	New comments and tracked changes are recorded under this name and these initials.	ข้อคิดเห็นและการเปลี่ยนแปลงที่ติดตามใหม่จะบันทึกไว้ในชื่อและอักษรย่อนี้
+	New word	คำใหม่
+	No Color	ไม่มีสี
+	No grid	ไม่มีเส้นตาราง
+	No limit	ไม่จำกัด
+	No words yet. Add to Dictionary on a misspelled word puts it here.	ยังไม่มีคำ คำที่สะกดผิดซึ่งคุณกด "เพิ่มลงในพจนานุกรม" จะมาอยู่ที่นี่
+	No-Width Non Break	อักขระไม่แบ่งแบบไม่มีความกว้าง
+	No-Width Optional Break	จุดแบ่งได้แบบไม่มีความกว้าง
+	Nonbreaking Hyphen	ยัติภังค์ไม่แบ่งบรรทัด
+	Nonbreaking Space	ช่องว่างไม่แบ่งบรรทัด
+	Norwegian (Bokmål)	นอร์เวย์ (บุ๊กมอล)
+	Not set: the system's usual places	ยังไม่ได้ตั้ง: ใช้ตำแหน่งปกติของระบบ
+	Nothing of this type in the document.	ไม่มีรายการประเภทนี้ในเอกสาร
+	Number alignment:	การจัดแนวตัวเลข:
+	Number format	รูปแบบตัวเลข
+	Number of columns:	จำนวนคอลัมน์:
+	Number of rows:	จำนวนแถว:
+	Number style for this level:	รูปแบบตัวเลขของระดับนี้:
+	Numbering:	ลำดับเลข:
+	Numbering…	ลำดับเลข…
+	Numerals:	ตัวเลข:
+	On: KhianKrub opens on File › Home, with a blank document, the templates and your recent documents. Off: it opens a blank document.	เปิด: เขียนครับจะเริ่มที่ ไฟล์ › หน้าแรก พร้อมเอกสารเปล่า แม่แบบ และเอกสารล่าสุด ปิด: จะเปิดเอกสารเปล่าทันที
+	On: the caret glides to its new place when you type or use the arrow keys, and its blink fades. Off: it jumps and blinks on and off.	เปิด: เคอร์เซอร์จะเลื่อนไปที่ใหม่อย่างนุ่มนวลเมื่อพิมพ์หรือกดปุ่มลูกศร และกะพริบแบบจาง ปิด: เคอร์เซอร์จะกระโดดไปทันทีและกะพริบติดดับ
+	One	หนึ่ง
+	Only for the selected text	เฉพาะข้อความที่เลือก
+	Optional	ไม่บังคับ
+	Optional Hyphen	ยัติภังค์ตัดได้
+	Options…	ตัวเลือก…
+	Outside border	เส้นขอบด้านนอก
+	Overtype (typing replaces the characters after the caret)	พิมพ์ทับ (ตัวอักษรที่พิมพ์จะแทนที่ตัวอักษรหลังเคอร์เซอร์)
+	Page	หน้า
+	Page Border	เส้นขอบหน้า
+	Page Number Position	ตำแหน่งหมายเลขหน้า
+	Page break before	ขึ้นหน้าใหม่ก่อนย่อหน้า
+	Page display	การแสดงหน้า
+	Page numbers at the right margin	หมายเลขหน้าชิดระยะขอบขวา
+	Page width	ความกว้างหน้า
+	Paper	กระดาษ
+	Paper size:	ขนาดกระดาษ:
+	Paragraph Mark	เครื่องหมายย่อหน้า
+	Paragraph marks	เครื่องหมายย่อหน้า
+	Paragraph style	สไตล์ย่อหน้า
+	Password:	รหัสผ่าน:
+	Paste Special	วางแบบพิเศษ
+	Paste as:	วางเป็น:
+	Personalize	ข้อมูลส่วนตัว
+	Place in This Document	ตำแหน่งในเอกสารนี้
+	Place the page number at a set distance from the edges of the paper.	วางหมายเลขหน้าห่างจากขอบกระดาษตามระยะที่กำหนด
+	Polish	โปแลนด์
+	Portrait	แนวตั้ง
+	Portuguese (Brazil)	โปรตุเกส (บราซิล)
+	Portuguese (Portugal)	โปรตุเกส (โปรตุเกส)
+	Position:	ตำแหน่ง:
+	Preferred width:	ความกว้างที่ต้องการ:
+	Presets	แบบสำเร็จรูป
+	Preview	ตัวอย่าง
+	Print the page color	พิมพ์สีพื้นหน้าด้วย
+	Printing	การพิมพ์
+	Privacy for this document	ความเป็นส่วนตัวของเอกสารนี้
+	Read Aloud	อ่านออกเสียง
+	Reading Highlight	แถบช่วยอ่าน
+	Recent documents to show:	จำนวนเอกสารล่าสุดที่แสดง:
+	Recently used symbols:	สัญลักษณ์ที่ใช้ล่าสุด:
+	Reference type:	ประเภทการอ้างอิง:
+	Region:	ภูมิภาค:
+	Registered	เครื่องหมายจดทะเบียน
+	Remove my name from comments, changes and file properties when saving	เอาชื่อของฉันออกจากข้อคิดเห็น การเปลี่ยนแปลง และคุณสมบัติไฟล์เมื่อบันทึก
+	Rename	เปลี่ยนชื่อ
+	Repeat as header row on each page	แสดงซ้ำเป็นแถวหัวตารางทุกหน้า
+	Replace All	แทนที่ทั้งหมด
+	Replace text as you type	แทนที่ข้อความขณะพิมพ์
+	Replace with:	แทนที่ด้วย:
+	Replace:	แทนที่:
+	Restart Each Page	เริ่มใหม่ทุกหน้า
+	Restart Each Section	เริ่มใหม่ทุกส่วน
+	Ribbon and Quick Access Toolbar:	ริบบิ้นและแถบเครื่องมือด่วน:
+	Right	ขวา
+	Right-to-left	ขวาไปซ้าย
+	Row	แถว
+	Russian	รัสเซีย
+	Save documents	บันทึกเอกสาร
+	Save in My Lists, for every document	บันทึกไว้ในรายการของฉัน ใช้ได้กับทุกเอกสาร
+	Search Options	ตัวเลือกการค้นหา
+	Section Mark	เครื่องหมายส่วน
+	Section direction:	ทิศทางของส่วน:
+	Serbian (Cyrillic)	เซอร์เบีย (ซีริลลิก)
+	Serbian (Latin)	เซอร์เบีย (ละติน)
+	Set As Default	ตั้งเป็นค่าเริ่มต้น
+	Setting:	การตั้งค่า:
+	Setting	การตั้งค่า
+	Shadow	เงา
+	Shortcut key:	แป้นพิมพ์ลัด:
+	Show KeyTips (Alt or F10)	แสดงคำแนะนำแป้น (Alt หรือ F10)
+	Show alignment guides when moving pictures and shapes	แสดงเส้นนำแนวเมื่อย้ายรูปภาพและรูปร่าง
+	Show all formatting marks	แสดงเครื่องหมายจัดรูปแบบทั้งหมด
+	Show all revisions inline	แสดงการแก้ไขทั้งหมดในบรรทัด
+	Show documents with their colours inverted, like View › Switch Modes. Saving, printing and PDFs are unchanged.	แสดงเอกสารแบบกลับสี เหมือน มุมมอง › สลับโหมด การบันทึก การพิมพ์ และ PDF ไม่เปลี่ยน
+	Show in the Styles gallery	แสดงในแกลเลอรีสไตล์
+	Show only comments and formatting in balloons	แสดงเฉพาะข้อคิดเห็นและการจัดรูปแบบในบอลลูน
+	Show revisions in balloons	แสดงการแก้ไขในบอลลูน
+	Show rulers	แสดงไม้บรรทัด
+	Show the Start screen when KhianKrub starts	แสดงหน้าเริ่มต้นเมื่อเปิดเขียนครับ
+	Show numbers on ribbon tabs	แสดงหมายเลขบนแท็บริบบิ้น
+	Remove custom tabs and groups and restore the default ribbon?	ลบแท็บและกลุ่มที่กำหนดเอง แล้วคืนค่าริบบิ้นเริ่มต้นหรือไม่
+	Show the mini toolbar when text is selected	แสดงแถบเครื่องมือย่อเมื่อเลือกข้อความ
+	Single	เดี่ยว
+	Single Closing Quote	อัญประกาศเดี่ยวปิด
+	Single Opening Quote	อัญประกาศเดี่ยวเปิด
+	Size:	ขนาด:
+	Skip citations & bibliography	ข้ามการอ้างอิงและบรรณานุกรม
+	Small caps	ตัวพิมพ์ใหญ่ขนาดเล็ก
+	Smooth scrolling and zooming, and menus and buttons that fade in. Off shows every change at once.	เลื่อนและย่อ/ขยายอย่างนุ่มนวล และเมนูกับปุ่มค่อย ๆ ปรากฏ หากปิด ทุกการเปลี่ยนแปลงจะแสดงทันที
+	Sort by:	เรียงตาม:
+	Sort order:	ลำดับการเรียง:
+	Spaces	ช่องว่าง
+	Spacing (pt):	ระยะห่าง (pt):
+	Spacing:	ระยะห่าง:
+	Spanish (Mexico)	สเปน (เม็กซิโก)
+	Spanish (Spain)	สเปน (สเปน)
+	Special Characters	อักขระพิเศษ
+	Special:	พิเศษ:
+	Specify height:	กำหนดความสูง:
+	Speed	ความเร็ว
+	Spelling	การสะกด
+	Spelling and grammar are checked in English (United States).	ตรวจการสะกดและไวยากรณ์เป็นภาษาอังกฤษ (สหรัฐอเมริกา)
+	Start at:	เริ่มที่:
+	Start-up	การเริ่มโปรแกรม
+	Style based on:	สไตล์ที่ใช้เป็นฐาน:
+	Style:	สไตล์:
+	Subset:	กลุ่มย่อย:
+	Suppress line numbers	ไม่ใส่หมายเลขบรรทัด
+	Swedish	สวีเดน
+	Tab character	อักขระแท็บ
+	Tab characters	อักขระแท็บ
+	Tab leader:	เส้นนำแท็บ:
+	Tab stops to be cleared:	แท็บหยุดที่จะล้าง:
+	Table direction:	ทิศทางตาราง:
+	Tabs…	แท็บ…
+	Text indent at:	เยื้องข้อความที่:
+	Text snaps to characters	ข้อความชิดตามช่องอักขระ
+	Text to display:	ข้อความที่แสดง:
+	Text:	ข้อความ:
+	The clipboard is empty.	คลิปบอร์ดว่างเปล่า
+	The document you are editing keeps the names and dates; only the saved file leaves them out.	เอกสารที่แก้ไขอยู่ยังเก็บชื่อและวันที่ไว้ มีเพียงไฟล์ที่บันทึกเท่านั้นที่ไม่มี
+	The new style takes the formatting of the current paragraph.	สไตล์ใหม่จะใช้รูปแบบของย่อหน้าปัจจุบัน
+	These marks show even when Show/Hide ¶ is off.	เครื่องหมายเหล่านี้จะแสดงแม้ปิด แสดง/ซ่อน ¶ อยู่
+	This section	ส่วนนี้
+	Three	สาม
+	To open Word documents with KhianKrub by default: select one in Finder, choose File › Get Info, pick KhianKrub under Open with, then click Change All.	หากต้องการเปิดเอกสาร Word ด้วยเขียนครับเป็นค่าเริ่มต้น: เลือกไฟล์หนึ่งใน Finder เลือก ไฟล์ › รับข้อมูล เลือกเขียนครับที่ "เปิดด้วย" แล้วคลิก "เปลี่ยนทั้งหมด"
+	Top	บน
+	Top edge	ขอบบน
+	Top:	บน:
+	Track Changes Options	ตัวเลือกการติดตามการเปลี่ยนแปลง
+	Track formatting	ติดตามการจัดรูปแบบ
+	Trademark	เครื่องหมายการค้า
+	Turkish	ตุรกี
+	Two	สอง
+	Type +2 or -1 to move from the page you are on.	พิมพ์ +2 หรือ -1 เพื่อเลื่อนจากหน้าปัจจุบัน
+	Typing replaces selected text	พิมพ์ทับข้อความที่เลือก
+	Ukrainian	ยูเครน
+	Update fields before printing	ปรับปรุงฟิลด์ก่อนพิมพ์
+	Use system setting	ใช้การตั้งค่าของระบบ
+	Use the Insert key to switch overtype on and off	ใช้ปุ่ม Insert เพื่อเปิด/ปิดการพิมพ์ทับ
+	Use wildcards	ใช้อักขระตัวแทน
+	User name:	ชื่อผู้ใช้:
+	Vertical alignment:	การจัดแนวตั้ง:
+	Visual effects	เอฟเฟกต์ภาพ
+	Whole document	ทั้งเอกสาร
+	Whole page	ทั้งหน้า
+	Whole words	ทั้งคำ
+	Widow/Orphan control	ป้องกันบรรทัดเดียวค้างหน้า
+	Width and spacing	ความกว้างและระยะห่าง
+	With:	ด้วย:
+	Your system doesn't report an animation setting, so animation effects stay on.	ระบบไม่ได้แจ้งการตั้งค่าภาพเคลื่อนไหว จึงยังเปิดเอฟเฟกต์ภาพเคลื่อนไหวไว้
+	from Unicode (hex)	จาก Unicode (ฐานสิบหก)
+	{language}: no dictionary found	{language}: ไม่พบพจนานุกรม
+	Remove	เอาออก
+	Word template (*.dotx)	แม่แบบ Word (*.dotx)
+	Load System Installed Fonts…	ใช้ฟอนต์ที่ติดตั้งในเครื่อง…
+	Add Font…	เพิ่มฟอนต์…
+	Pinned Fonts	ฟอนต์ที่ปักหมุด
+	All Fonts	ฟอนต์ทั้งหมด
+	Pin to Top	ปักหมุดไว้ด้านบน
+	Unpin	เลิกปักหมุด
+	Not Now	ไว้ทีหลัง
+	This document uses {font}, which isn't loaded, so another font is shown in its place.	เอกสารนี้ใช้ฟอนต์ {font} ซึ่งยังไม่ได้โหลด จึงแสดงด้วยฟอนต์อื่นแทน
+	This document uses {font}. This browser can't use the fonts on your computer, so another font is shown in its place. Add Font… loads a {font} file you have.	เอกสารนี้ใช้ฟอนต์ {font} เบราว์เซอร์นี้ใช้ฟอนต์ที่ติดตั้งในเครื่องไม่ได้ จึงแสดงด้วยฟอนต์อื่นแทน กด เพิ่มฟอนต์… เพื่อโหลดไฟล์ฟอนต์ {font} ที่คุณมี
+	Contributors	ผู้ร่วมพัฒนา
+	Models	โมเดล
+	Version {version} ({build})	เวอร์ชัน {version} ({build})
+	development build	รุ่นพัฒนา
+	A free, open-source word processor for Thai and English.\nBased on WordCraft by the ArtCraft team. Fork by Chanon Sarasuk.	โปรแกรมประมวลผลคำฟรีและโอเพนซอร์สสำหรับภาษาไทยและภาษาอังกฤษ\nพัฒนาจาก WordCraft โดยทีม ArtCraft ปรับปรุงโดย Chanon Sarasuk
+	KrubOffice: github.com/chanonss/kruboffice-desktop	KrubOffice: github.com/chanonss/kruboffice-desktop
+	Original project: github.com/storytold/wordcraft	โครงการต้นฉบับ: github.com/storytold/wordcraft
+	MIT OR Apache-2.0. Copyright (c) 2026 ArtCraft Team and the WordCraft contributors. Modifications copyright (c) 2026 Chanon Sarasuk.	MIT OR Apache-2.0 ลิขสิทธิ์ (c) 2026 ทีม ArtCraft และผู้ร่วมพัฒนา WordCraft ส่วนที่ปรับปรุงลิขสิทธิ์ (c) 2026 Chanon Sarasuk
+	About KhianKrub	เกี่ยวกับเขียนครับ
+# Header & Footer tab (shown while a header or footer is edited) and the page's header tags.
+	Close Header\nand Footer	ปิดหัวกระดาษ\nและท้ายกระดาษ
+	Close Header and Footer	ปิดหัวกระดาษและท้ายกระดาษ
+	Date &\nTime	วันที่และ\nเวลา
+	Different First Page	หน้าแรกแยกต่างหาก
+	Different Odd & Even Pages	หน้าคี่และหน้าคู่ต่างกัน
+	Editing header/footer	กำลังแก้ไขหัวกระดาษ/ท้ายกระดาษ
+	Field	เขตข้อมูล
+	Footer from Bottom:	ท้ายกระดาษห่างจากขอบล่าง:
+	Header from Top:	หัวกระดาษห่างจากขอบบน:
+	Header from Top	หัวกระดาษห่างจากขอบบน
+	Footer from Bottom	ท้ายกระดาษห่างจากขอบล่าง
+	Go to\nFooter	ไปที่\nท้ายกระดาษ
+	Go to\nHeader	ไปที่\nหัวกระดาษ
+	Link to Previous	เชื่อมกับส่วนก่อนหน้า
+	Next Section	ส่วนถัดไป
+	Previous Section	ส่วนก่อนหน้า
+	First Page Header	หัวกระดาษหน้าแรก
+	First Page Footer	ท้ายกระดาษหน้าแรก
+	Even Page Header	หัวกระดาษหน้าคู่
+	Even Page Footer	ท้ายกระดาษหน้าคู่
+	Odd Page Header	หัวกระดาษหน้าคี่
+	Odd Page Footer	ท้ายกระดาษหน้าคี่
+	Picture\nfrom File	รูปภาพ\nจากไฟล์
+	Show Document Text	แสดงข้อความในเอกสาร
+	Use the previous section's header or footer; turn off to give this section its own	ใช้หัวกระดาษหรือท้ายกระดาษของส่วนก่อนหน้า ปิดเพื่อให้ส่วนนี้มีของตัวเอง
+	{kind} -Section {n}-	{kind} -ส่วนที่ {n}-
+	Same as Previous	เหมือนส่วนก่อนหน้า
+	Page Number Format	รูปแบบหมายเลขหน้า
+	Number format:	รูปแบบตัวเลข:
+	Page numbering	การนับหน้า
+	Continue from previous section	นับต่อจากส่วนก่อนหน้า
+	For this section only. Unlink its header or footer (Link to Previous) to give it its own page numbers.	ใช้กับส่วนนี้เท่านั้น ยกเลิกการเชื่อมหัวกระดาษหรือท้ายกระดาษ (เชื่อมกับส่วนก่อนหน้า) เพื่อให้ส่วนนี้มีเลขหน้าของตัวเอง
+	{font} isn't installed on this computer, so its text is shown in {shown}. Line breaks and page count can differ from where the document was made. If you have the font file, add it with Add Font… at the end of this list.	เครื่องนี้ไม่มีฟอนต์ {font} ข้อความที่ใช้ฟอนต์นี้จึงแสดงด้วย {shown} แทน การตัดบรรทัดและจำนวนหน้าอาจไม่ตรงกับเครื่องที่สร้างเอกสาร ถ้ามีไฟล์ฟอนต์ เพิ่มได้ที่ เพิ่มฟอนต์… ท้ายรายการนี้
+	1 font not installed	ไม่ได้ติดตั้งฟอนต์ 1 ตัว
+	{n} fonts not installed	ไม่ได้ติดตั้งฟอนต์ {n} ตัว
+	Shown in substitute fonts. Click for details.	แสดงด้วยฟอนต์อื่นแทน คลิกเพื่อดูรายละเอียด
+	Not installed — shown as	ไม่ได้ติดตั้ง — แสดงด้วย
+	…and {n} more	…และอีก {n} ตัว
+	Missing Fonts	ฟอนต์ที่ไม่ได้ติดตั้ง
+	Every font the document shows is installed	ฟอนต์ทุกตัวที่เอกสารใช้ติดตั้งไว้แล้ว
+	Fonts that aren't installed are shown in fonts that measure the same: line breaks don't move	ฟอนต์ที่ไม่ได้ติดตั้งแสดงด้วยฟอนต์ที่ขนาดตัวอักษรเท่ากัน การตัดบรรทัดจึงไม่เปลี่ยน
+	More tabs	แท็บเพิ่มเติม
+
+# Modify Style panel
+	Modify Style	ปรับเปลี่ยนสไตล์
+	Font Effects	เอฟเฟ็กต์อักษร
+	Indents & Spacing	การเยื้องและระยะห่าง
+	Text Flow	การไหลของข้อความ
+	Keep with next paragraph	ให้อยู่กับย่อหน้าถัดไป
+	Borders & Shading	เส้นขอบและแรเงา
+	Style	สไตล์
+	Based on:	ยึดตาม:
+	Style for following paragraph:	สไตล์ของย่อหน้าถัดไป:
+	Style type:	ชนิดสไตล์:
+	Latin text	ข้อความละติน
+	Thai text (complex script)	ข้อความไทย (อักษรซับซ้อน)
+	Thai text like Latin text	ใช้รูปแบบละตินกับข้อความไทย
+	Copy the Latin font, size, bold and italic to Thai text	คัดลอกฟอนต์ ขนาด ตัวหนา และตัวเอียงจากข้อความละตินไปยังข้อความไทย
+	Words only	เฉพาะคำ
+	Double	สองเส้น
+	Triple	สามเส้น
+	Thick	เส้นหนา
+	Dotted	เส้นจุด
+	Dashed	เส้นประ
+	Dot dash	จุดสลับขีด
+	Wave	เส้นคลื่น
+	Underline color:	สีเส้นใต้:
+	Double strikethrough	ขีดทับสองเส้น
+	Emboss	ตัวนูน
+	Engrave	ตัวจม
+	Raise (+) or lower (−) by (pt):	ยกขึ้น (+) หรือลดลง (−) (พอยต์):
+	Scale width (%):	ปรับความกว้าง (%):
+	Character spacing (pt):	ระยะห่างอักขระ (พอยต์):
+	Kerning for fonts (pt) and up:	ปรับระยะคู่ตัวอักษรตั้งแต่ขนาด (พอยต์):
+	Tab stops	ตำแหน่งแท็บ
+	(no tab stops)	(ไม่มีตำแหน่งแท็บ)
+	Delete All	ลบทั้งหมด
+	Leader	อักขระนำ
+	Decimal	จุดทศนิยม
+	Bar	เส้นแนวตั้ง
+	First line	บรรทัดแรก
+	Hanging	แบบแขวน
+	Before (pt):	ก่อน (พอยต์):
+	After (pt):	หลัง (พอยต์):
+	Exactly	แน่นอน
+	Multiple	หลายเท่า
+	Lines:	บรรทัด:
+	Points:	พอยต์:
+	Pagination	การแบ่งหน้า
+	Between paragraphs	ระหว่างย่อหน้า
+	Width (pt):	ความกว้าง (พอยต์):
+	Distance from text (pt):	ระยะห่างจากข้อความ (พอยต์):
+	Fill:	สีเติม:
+	Distributed	กระจาย
+	Text direction	ทิศทางข้อความ
+	(no numbering)	(ไม่มีเลขลำดับ)
+	Number paragraphs in this style with:	กำหนดเลขลำดับย่อหน้าด้วย:
+	New list: {sample}	รายการใหม่: {sample}
+	Level:	ระดับ:
+	The level is linked to this style, as Define New Multilevel List's Link level to style does.	ระดับนี้เชื่อมโยงกับสไตล์ เช่นเดียวกับตัวเลือกเชื่อมโยงระดับกับสไตล์ในการกำหนดรายการหลายระดับใหม่
+
+	Hierarchical	แสดงตามลำดับชั้น
+	Current style: {style}	สไตล์ปัจจุบัน: {style}
+	Update to Match	อัปเดตให้ตรงกับส่วนที่เลือก
+	Manage Styles…	จัดการสไตล์…
+	Style Inspector	ตรวจสอบสไตล์
+
+	Objects	วัตถุ
+	Images	รูปภาพ
+	Drawing Objects	วัตถุรูปวาด
+	Image	รูปภาพ
+	Drawing	รูปวาด
+	Bookmarks	ที่คั่นหน้า
+
+# Shape Format and WordArt
+	Shape Format	รูปแบบรูปร่าง
+	Shape Styles	สไตล์รูปร่าง
+	Shape Fill	สีเติมรูปร่าง
+	Shape Outline	เส้นกรอบรูปร่าง
+	Shape Effects	เอฟเฟกต์รูปร่าง
+	Shadow, glow and soft edges	เงา แสงเรือง และขอบนุ่ม
+	Weight	ความหนา
+	Drawing Canvas	พื้นที่วาดรูป
+	Fit	พอดี
+	Expand	ขยาย
+	Scale Drawing	ปรับขนาดภาพวาด
+	WordArt Styles	สไตล์อักษรศิลป์
+	Text Fill	สีเติมข้อความ
+	Text Outline	เส้นกรอบข้อความ
+	Text Effects	เอฟเฟกต์ข้อความ
+	Rotate all text 90°	หมุนข้อความทั้งหมด 90°
+	Rotate all text 270°	หมุนข้อความทั้งหมด 270°
+	Stacked	เรียงซ้อน
+	Align Text	จัดแนวข้อความ
+	Middle	กึ่งกลาง
+	Break Link	ยกเลิกการเชื่อมโยง
+	Create Link	สร้างการเชื่อมโยง
+	Alt\nText	ข้อความ\nแสดงแทน
+	Alt Text	ข้อความแสดงแทน
+	W:	กว้าง:
+	H:	สูง:
+	Rotation:	การหมุน:
+	No Shadow	ไม่มีเงา
+	Glow	แสงเรือง
+	No Glow	ไม่มีแสงเรือง
+	Glow Colors	สีแสงเรือง
+	Soft Edges	ขอบนุ่ม
+	No Soft Edges	ไม่มีขอบนุ่ม
+	Reflection	เงาสะท้อน
+	No Reflection	ไม่มีเงาสะท้อน
+	Transform	แปลงรูปร่างข้อความ
+	No Transform	ไม่แปลงรูปร่างข้อความ
+	No Fill	ไม่มีสีเติม
+	No Outline	ไม่มีเส้นกรอบ
+	Offset: Bottom Right	เยื้อง: ล่างขวา
+	Offset: Bottom	เยื้อง: ด้านล่าง
+	Offset: Bottom Left	เยื้อง: ล่างซ้าย
+	Offset: Right	เยื้อง: ด้านขวา
+	Offset: Center	เยื้อง: กึ่งกลาง
+	Offset: Left	เยื้อง: ด้านซ้าย
+	Offset: Top Right	เยื้อง: บนขวา
+	Offset: Top	เยื้อง: ด้านบน
+	Offset: Top Left	เยื้อง: บนซ้าย
+	Solid Accent	สีเน้นทึบ
+	Light with Outline	สีอ่อนพร้อมเส้นกรอบ
+	Hollow	ตัวอักษรโปร่ง
+	Accent Gradient	สีเน้นแบบไล่ระดับ
+	Dark with Shadow	สีเข้มพร้อมเงา
+	Soft Glow	แสงเรืองนุ่ม
+	Accent with Reflection	สีเน้นพร้อมเงาสะท้อน
+	Warm Gradient with Outline	ไล่ระดับสีอุ่นพร้อมเส้นกรอบ
+	Arch Up	โค้งขึ้น
+	Arch Down	โค้งลง
+	Circle	วงกลม
+	Slant Up	เอียงขึ้น
+	Slant Down	เอียงลง
+	Inflate	พองออก
+	Deflate	บีบเข้า
+	Chevron Up	บั้งขึ้น
+	Chevron Down	บั้งลง
+	Triangle Up	สามเหลี่ยมขึ้น
+	Triangle Down	สามเหลี่ยมลง
+
+# Chart Design and the Diagram picker
+	Chart Design	ออกแบบแผนภูมิ
+	Chart Layouts	เค้าโครงแผนภูมิ
+	Chart Title	ชื่อแผนภูมิ
+	Above Chart	เหนือแผนภูมิ
+	Legend	คำอธิบายแผนภูมิ
+	Data Labels	ป้ายชื่อข้อมูล
+	Edit\nData	แก้ไข\nข้อมูล
+	Change\nChart Type	เปลี่ยนชนิด\nแผนภูมิ
+	Type	ชนิด
+	Insert Diagram	แทรกไดอะแกรม
+	All layouts	ทั้งหมด
+	Diagram	ไดอะแกรม
+	Diagram text	ข้อความในไดอะแกรม
+	One item per line. Start a line with Tab for a sub-point.	บรรทัดละหนึ่งรายการ กด Tab หน้าบรรทัดเพื่อทำเป็นหัวข้อย่อย
+	Leave empty for sample text	เว้นว่างไว้เพื่อใช้ข้อความตัวอย่าง
+	All	ทั้งหมด
+	List	รายการ
+	Process	กระบวนการ
+	Cycle	วงจร
+	Hierarchy	ลำดับชั้น
+	Relationship	ความสัมพันธ์
+	Matrix	เมทริกซ์
+	Pyramid	พีระมิด
+	Basic List	รายการพื้นฐาน
+	Basic Process	กระบวนการพื้นฐาน
+	Basic Cycle	วงจรพื้นฐาน
+	Basic Pyramid	พีระมิดพื้นฐาน
+	Basic Radial	รัศมีพื้นฐาน
+	Basic Matrix	เมทริกซ์พื้นฐาน
+	Basic Venn	เวนน์พื้นฐาน
+	Shows items of equal weight as blocks in rows.	แสดงรายการที่มีความสำคัญเท่ากันเป็นกล่องเรียงแถว
+	Shows steps in order, left to right, with arrows between them.	แสดงขั้นตอนตามลำดับจากซ้ายไปขวา พร้อมลูกศรเชื่อม
+	Shows steps that repeat, around a circle.	แสดงขั้นตอนที่เกิดซ้ำเป็นวงจร
+	Shows a tree: each item below the item it belongs to.	แสดงลำดับชั้นโดยวางรายการไว้ใต้รายการที่เกี่ยวข้อง
+	Shows parts that build on each other, largest at the bottom.	แสดงส่วนที่ต่อยอดกัน โดยส่วนใหญ่ที่สุดอยู่ด้านล่าง
+	Shows items around a central idea: the first item is the centre.	แสดงรายการรอบแนวคิดหลัก โดยใช้รายการแรกเป็นศูนย์กลาง
+	Shows parts of a whole as quadrants.	แสดงส่วนประกอบของภาพรวมเป็นสี่ส่วน
+	Shows overlapping ideas as overlapping circles.	แสดงแนวคิดที่ทับซ้อนกันด้วยวงกลมที่ซ้อนกัน
+	Vertical Bullet List	รายการหัวข้อ แนวตั้ง
+	Basic Chevron Process	ลูกศรบั้งพื้นฐาน
+	Organization Chart	แผนผังองค์กร
+	Basic Timeline	เส้นเวลาพื้นฐาน
+	Basic Target	เป้าพื้นฐาน
+	Gear	เฟือง
+	Vertical Process	กระบวนการแนวตั้ง
+	Inverted Pyramid	พีระมิดกลับหัว
+	Horizontal Hierarchy	ลำดับชั้นแนวนอน
+	Linear Venn	เวนน์แนวเส้น
+	Shows items as wide bars, one under another, with their sub-points.	แสดงรายการเป็นแถบกว้างเรียงลงมา พร้อมหัวข้อย่อย
+	Shows steps in order as arrow-shaped chevrons.	แสดงขั้นตอนตามลำดับเป็นรูปลูกศรบั้ง
+	Shows who reports to whom in an organization.	แสดงสายการบังคับบัญชาในองค์กร
+	Shows events in order along a line.	แสดงเหตุการณ์ตามลำดับบนเส้นเวลา
+	Shows items as rings around a centre, from the outside in.	แสดงรายการเป็นวงแหวนรอบจุดศูนย์กลาง จากด้านนอกเข้าด้านใน
+	Shows items that combine into one result, through a funnel.	แสดงรายการที่รวมกันเป็นผลลัพธ์เดียวผ่านกรวย
+	Shows ideas that drive one another, as gears.	แสดงแนวคิดที่ขับเคลื่อนกันและกันเป็นรูปเฟือง
+	Shows steps in order from top to bottom.	แสดงขั้นตอนตามลำดับจากบนลงล่าง
+	Shows parts that narrow down, largest at the top.	แสดงส่วนที่แคบลงเรื่อย ๆ โดยส่วนใหญ่ที่สุดอยู่ด้านบน
+	Shows a tree from left to right.	แสดงลำดับชั้นจากซ้ายไปขวา
+	Shows overlapping ideas as circles in a row.	แสดงแนวคิดที่ซ้อนทับกันเป็นวงกลมเรียงแถว
+
+# Home ribbon menus
+	Advanced Find…	ค้นหาขั้นสูง…
+	Go To…	ไปที่…
+	Select All	เลือกทั้งหมด
+	Select Paragraph	เลือกย่อหน้า
+	Select Sentence	เลือกประโยค
+	Dot-dash	เส้นจุดประ
+	More Underlines…	เส้นใต้เพิ่มเติม…
+	Dot-dot-dash	เส้นจุดจุดประ
+	Small Caps	ตัวพิมพ์ใหญ่ขนาดเล็ก
+	All Caps	ตัวพิมพ์ใหญ่ทั้งหมด
+	Double Strikethrough	ขีดทับสองเส้น
+	Standard Colors	สีมาตรฐาน
+	More Colors…	สีเพิ่มเติม…
+	Add Space Before Paragraph	เพิ่มระยะห่างก่อนย่อหน้า
+	Remove Space After Paragraph	เอาระยะห่างหลังย่อหน้าออก
+	Line Spacing Options…	ตัวเลือกระยะห่างบรรทัด…
+	Bottom Border	เส้นขอบล่าง
+	Top Border	เส้นขอบบน
+	Left Border	เส้นขอบซ้าย
+	Right Border	เส้นขอบขวา
+	No Border	ไม่มีเส้นขอบ
+	All Borders	เส้นขอบทั้งหมด
+	Outside Borders	เส้นขอบภายนอก
+	Inside Borders	เส้นขอบภายใน
+	Inside Horizontal Border	เส้นขอบภายในแนวนอน
+	Inside Vertical Border	เส้นขอบภายในแนวตั้ง
+	Diagonal Down Border	เส้นขอบทแยงลง
+	Diagonal Up Border	เส้นขอบทแยงขึ้น
+	Horizontal Line	เส้นแนวนอน
+	Draw Table	วาดตาราง
+	Borders and Shading…	เส้นขอบและแรเงา…
+	Keep Text Only	เก็บเฉพาะข้อความ
+	Merge Formatting	ผสานการจัดรูปแบบ
+	Paste Special…	วางแบบพิเศษ…
+
+# Header/footer menus and print ranges
+	Blank	ว่าง
+	Blank (Three Columns)	ว่าง (สามคอลัมน์)
+	Document Title	ชื่อเอกสาร
+	Edit Header	แก้ไขหัวกระดาษ
+	Remove Header	เอาหัวกระดาษออก
+	Edit Footer	แก้ไขท้ายกระดาษ
+	Remove Footer	เอาท้ายกระดาษออก
+	Top of Page	ด้านบนของหน้า
+	Page X of Y	หน้า X จาก Y
+	Current Position	ตำแหน่งปัจจุบัน
+	Format Page Numbers…	จัดรูปแบบหมายเลขหน้า…
+	Page Number Position…	ตำแหน่งหมายเลขหน้า…
+	Current page	หน้าปัจจุบัน
+	Selected pages	หน้าที่เลือก
+	Custom range	ช่วงที่กำหนดเอง
+	Odd pages only	เฉพาะหน้าคี่
+	Even pages only	เฉพาะหน้าคู่
+	Outline level	ระดับเค้าร่าง
+	Body text	เนื้อความ
+	Level	ระดับ
+	Line breaking	การตัดบรรทัด
+	Apply East Asian line-breaking rules	ใช้กฎการตัดบรรทัดภาษาเอเชียตะวันออก
+	Paste cancelled because the selection changed.	ยกเลิกการวางเนื่องจากตำแหน่งที่เลือกเปลี่ยนไป
+	Could not read the clipboard. Use the paste keyboard shortcut.	ไม่สามารถอ่านคลิปบอร์ดได้ โปรดใช้แป้นพิมพ์ลัดสำหรับวาง
+	Cannot read the clipboard. Allow clipboard access or use Ctrl+V / ⌘V.	ไม่สามารถอ่านคลิปบอร์ดได้ โปรดอนุญาตให้เข้าถึงคลิปบอร์ด หรือใช้ Ctrl+V / ⌘V
+	Drop Caps	อักษรตัวแรกขนาดใหญ่
+	Display drop caps	แสดงอักษรตัวแรกขนาดใหญ่
+	Reset	คืนค่า
+	East Asian font:	ฟอนต์ภาษาเอเชียตะวันออก:
+	Highlighting	การเน้นข้อความ
+	Area	พื้นที่
+	Reset to Parent	คืนค่าตามสไตล์ต้นแบบ
+	Background	พื้นหลัง
+	Mixed	หลายค่า
+	Table borders	เส้นขอบตาราง
+	Gutter:	ที่เผื่อเข้าเล่ม:
+	Multiple pages:	หลายหน้า:
+	Book fold	พับเป็นเล่ม
+	Sheets in booklet:	จำนวนแผ่นต่อเล่ม:
+	In a booklet the paper size below is one page; the sheet is twice as wide.	ในเล่มพับ ขนาดกระดาษด้านล่างคือหนึ่งหน้า แผ่นจริงกว้างเป็นสองเท่า
+	Inside:	ด้านใน:
+	Outside:	ด้านนอก:
+	Thai Digits	ตัวเลขไทย
+	Arabic Digits	ตัวเลขอารบิก
+	Change to Arabic Digits	เปลี่ยนเป็นตัวเลขอารบิก
+	Type Thai digits (๑ ๒ ๓) when the font has them	พิมพ์เลข 0–9 เป็นเลขไทย (๑ ๒ ๓) เมื่อฟอนต์มีเลขไทย
+	Couldn't export {path}: {error}	ส่งออก {path} ไม่สำเร็จ: {error}
+	Center the ribbon tabs (off: start at the left, as in Word)	จัดแท็บริบบิ้นไว้กึ่งกลาง (ปิด: ชิดซ้าย เหมือนใน Word)
+	Hide Page Number on This Page	ซ่อนเลขหน้าในหน้านี้
+	Show Page Number on This Page	แสดงเลขหน้าในหน้านี้
+	The page starts right after a table, so its page number can't be hidden on its own.	หน้านี้เริ่มต่อจากตาราง จึงซ่อนเลขหน้าเฉพาะหน้านี้ไม่ได้
+	The page starts in the middle of a paragraph, so its page number can't be hidden on its own.	หน้านี้เริ่มกลางย่อหน้า จึงซ่อนเลขหน้าเฉพาะหน้านี้ไม่ได้
+	Left indent:	เยื้องซ้าย:
+	Right indent:	เยื้องขวา:
+	Space before:	ระยะก่อน:
+	Space after:	ระยะหลัง:
+	Line\nNumbers	หมายเลข\nบรรทัด
+	Cell Alignment	การจัดแนวเซลล์
+	Insert\nBelow	แทรก\nด้านล่าง
+	Merge\nCells	ผสาน\nเซลล์
+	Accent	เครื่องหมายเน้น
+	Add\nShape	เพิ่ม\nรูปร่าง
+	Adjust	ปรับ
+	All symbol sets	ชุดสัญลักษณ์ทั้งหมด
+	Border	เส้นขอบ
+	Bracket	วงเล็บ
+	Brightness, contrast and sharpness	ความสว่าง ความต่างสี และความคมชัด
+	Change\nColors	เปลี่ยน\nสี
+	Change Colors	เปลี่ยนสี
+	Change Picture	เปลี่ยนรูปภาพ
+	Close Equation	ปิดสมการ
+	Conversions	การแปลง
+	Convert between built-up and linear form	แปลงระหว่างรูปแบบสองมิติกับรูปแบบบรรทัดเดียว
+	Corrections	การแก้ไข
+	Create Graphic	สร้างกราฟิก
+	Demote	ลดระดับ
+	Equation Options	ตัวเลือกสมการ
+	Fraction	เศษส่วน
+	Frames and effects	กรอบและเอฟเฟกต์
+	Function	ฟังก์ชัน
+	Icon Color	สีไอคอน
+	Integral	ปริพันธ์
+	Justification	การจัดแนว
+	Justification of a display equation	การจัดแนวของสมการที่อยู่บนบรรทัดของตัวเอง
+	Large\nOperator	ตัวดำเนินการ\nขนาดใหญ่
+	Layouts	เค้าโครง
+	Leave the equation (Esc)	ออกจากสมการ (Esc)
+	Limit and\nLog	ลิมิต\nและลอการิทึม
+	Number the equation; the number sits at the right margin (or type # then the number)	ใส่หมายเลขสมการ หมายเลขอยู่ที่ขอบขวา (หรือพิมพ์ # แล้วตามด้วยหมายเลข)
+	Operator	ตัวดำเนินการ
+	Picture Format	รูปแบบรูปภาพ
+	Picture Styles	ลักษณะรูปภาพ
+	Picture border	เส้นขอบรูปภาพ
+	Picture transparency	ความโปร่งใสของรูปภาพ
+	Promote	เพิ่มระดับ
+	Radical	ราก
+	Recolor a one-color picture, such as an icon	เปลี่ยนสีรูปภาพที่มีสีเดียว เช่น ไอคอน
+	Reset\nGraphic	รีเซ็ต\nกราฟิก
+	Reset Crop	รีเซ็ตการครอบตัด
+	Saturation and recolor	ความอิ่มตัวของสีและการเปลี่ยนสี
+	Script	ตัวยกและตัวห้อย
+	Show the equation in the line of text	แสดงสมการในบรรทัดข้อความ
+	Show the equation on a line of its own	แสดงสมการบนบรรทัดของตัวเอง
+	SmartArt Design	ออกแบบไดอะแกรม
+	Diagram Styles	ลักษณะไดอะแกรม
+	Structures	โครงสร้าง
+	Text Pane	บานหน้าต่างข้อความ
+	Transparency	ความโปร่งใส
+	Type equations in LaTeX	พิมพ์สมการด้วย LaTeX
+	Type equations in the linear format (UnicodeMath)	พิมพ์สมการแบบบรรทัดเดียว (UnicodeMath)
+	Type normal (non-math) text in the equation	พิมพ์ข้อความธรรมดา (ไม่ใช่คณิตศาสตร์) ในสมการ
+crop side	L	ซ
+crop side	T	บ
+crop side	R	ข
+crop side	B	ล
+	Icons from Tabler Icons by Paweł Kuna (MIT License)	ไอคอนจาก Tabler Icons โดย Paweł Kuna (สัญญาอนุญาต MIT)
+	Tabler Icons license	สัญญาอนุญาตของ Tabler Icons
+	Preserve fidelity when sharing this document	รักษาความถูกต้องเมื่อแชร์เอกสารนี้
+	Embed fonts in the file	ฝังฟอนต์ไว้ในไฟล์
+	Embed only the characters used in the document (best for reducing file size)	ฝังเฉพาะตัวอักษรที่ใช้ในเอกสาร (ช่วยให้ไฟล์เล็กลง)
+	Do not embed common system fonts	ไม่ฝังฟอนต์ระบบทั่วไป
+	People who open the document see its text in the fonts you used, even without them installed. A font whose licence doesn't allow embedding is left out.	ผู้ที่เปิดเอกสารจะเห็นข้อความในฟอนต์ที่คุณใช้ แม้ไม่ได้ติดตั้งฟอนต์นั้นไว้ ฟอนต์ที่สัญญาอนุญาตไม่ให้ฝังจะไม่ถูกฝัง
+	In the browser, only the fonts that come with KhianKrub and fonts embedded in documents you opened can be embedded.	ในเบราว์เซอร์ ฝังได้เฉพาะฟอนต์ที่มากับเขียนครับและฟอนต์ที่ฝังมาในเอกสารที่คุณเปิด
+	Insert Above	แทรกด้านบน
+	Border Painter	ตัวระบายเส้นขอบ
+	Merge and Split	ผสานและแยก
+	Select Cell	เลือกเซลล์
+	Select Column	เลือกคอลัมน์
+	Select Row	เลือกแถว
+	Select Table	เลือกตาราง
+	Cell Margins	ระยะขอบเซลล์
+	Shape	รูปร่าง
+	Data and Type	ข้อมูลและชนิด
+	Edit Data	แก้ไขข้อมูล
+	Change Chart Type	เปลี่ยนชนิดแผนภูมิ
+	Add Shape	เพิ่มรูปร่าง
+	Picture	รูปภาพ
+	Reset Graphic	รีเซ็ตกราฟิก
+	Restrict Editing	จำกัดการแก้ไข
+	AaBbCc ภาษาไทย	AaBbCc ภาษาไทย
+	Back to the formatting the text had when this opened	กลับไปใช้การจัดรูปแบบที่ข้อความมีตอนเปิดหน้าต่างนี้
+	Bold Italic	ตัวหนาตัวเอียง
+	Character…	อักขระ…
+	Copy the Western font, size and typeface to Thai text	คัดลอกฟอนต์ ขนาด และลักษณะของข้อความตะวันตกไปใช้กับข้อความไทย
+	Language:	ภาษา:
+	Line	เส้น
+	Line Arrangement	การจัดเรียงเส้น
+	Regular	ปกติ
+	Scale and Spacing	ขนาดและระยะห่าง
+	Shading behind the selected characters (not the highlight color).	แรเงาหลังตัวอักษรที่เลือก (ไม่ใช่สีไฮไลต์)
+	Strikethrough:	ขีดทับ:
+	Text Decoration	การตกแต่งข้อความ
+	Thai	ไทย
+	Thai text like Western text	ข้อความไทยเหมือนข้อความตะวันตก
+	Typeface:	ลักษณะ:
+	Underlining:	ขีดเส้นใต้:
+	Western text	ข้อความตะวันตก
+	Word files keep one border all round the characters, so there are no separate sides.	ไฟล์ Word เก็บเส้นขอบรอบตัวอักษรได้เพียงกรอบเดียวทั้งสี่ด้าน จึงไม่มีการเลือกแยกแต่ละด้าน
+	Effect	เอฟเฟกต์
+	Position and Size	ตำแหน่งและขนาด
+	Text Wrap and Anchor	การตัดข้อความและจุดยึด
+	Transparency:	ความโปร่งใส:
+	Line style:	ลักษณะเส้น:
+	Thickness:	ความหนา:
+	Arrow styles:	หัวลูกศร:
+	Start	ต้นเส้น
+	End	ปลายเส้น
+	Solid	เส้นทึบ
+	Long dash	เส้นประยาว
+	Dash dot	เส้นประจุด
+	Radius:	รัศมี:
+	Keep ratio	คงสัดส่วน
+	Fill and Line	สีและเส้น
+	Size and Position	ขนาดและที่ตั้ง
+	Rows and Columns	แถวและคอลัมน์
+	Flip:	พลิก:
+	Vertically	แนวตั้ง
+	Horizontally	แนวนอน
+	Align:	จัดแนว:
+	Align Objects Bottom	จัดวัตถุชิดด้านล่าง
+	Align Objects Center	จัดวัตถุกึ่งกลางแนวนอน
+	Align Objects Left	จัดวัตถุชิดซ้าย
+	Align Objects Middle	จัดวัตถุกึ่งกลางแนวตั้ง
+	Align Objects Right	จัดวัตถุชิดขวา
+	Align Objects Top	จัดวัตถุชิดด้านบน
+	Arrange:	จัดลำดับ:
+	Bring to Front	นำไปไว้หน้าสุด
+	Height	ความสูง
+	Line end	ปลายเส้น
+	Line start	ต้นเส้น
+	Radius	รัศมี
+	Rotation	การหมุน
+	Corner radius:	รัศมีมุม:
+	Corner radius	รัศมีมุม
+	Corner Radius	รัศมีมุม
+	Send to Back	ส่งไปไว้หลังสุด
+	Bring in Front of Text	นำไปไว้หน้าข้อความ
+	Send Behind Text	ส่งไปไว้หลังข้อความ
+	Width	ความกว้าง
+	Rectangle	สี่เหลี่ยมผืนผ้า
+	Rounded Rectangle	สี่เหลี่ยมผืนผ้ามุมมน
+	Oval	วงรี
+	Triangle	สามเหลี่ยม
+	Diamond	สี่เหลี่ยมขนมเปียกปูน
+	Arrow	ลูกศร
+	Star	ดาว
+	Heart	หัวใจ
+	New Drawing Canvas	พื้นที่วาดภาพใหม่
+	Straight Connector	เส้นเชื่อมตรง
+	Straight Arrow Connector	เส้นเชื่อมตรงมีลูกศร
+	Elbow Connector	เส้นเชื่อมหักมุม
+	Elbow Arrow Connector	เส้นเชื่อมหักมุมมีลูกศร
+	Curved Connector	เส้นเชื่อมโค้ง
+	Curved Arrow Connector	เส้นเชื่อมโค้งมีลูกศร
+	Collapse Side Panel	ยุบแผงด้านข้าง
+	Expand Side Panel	ขยายแผงด้านข้าง
+	Create an interactive outline of your document.\n\nIt's a great way to keep track of where you are or quickly move your content around.\n\nTo get started, go to the Home tab and apply Heading styles to the headings in your document.	สร้างเค้าโครงแบบโต้ตอบของเอกสาร\n\nช่วยให้รู้ว่ากำลังอยู่ตรงไหน และย้ายเนื้อหาไปมาได้อย่างรวดเร็ว\n\nเริ่มต้นโดยไปที่แท็บหน้าแรก แล้วใช้สไตล์หัวเรื่องกับหัวเรื่องในเอกสาร
+	Automatic columns share the width the other columns leave.	คอลัมน์อัตโนมัติจะแบ่งความกว้างที่เหลือจากคอลัมน์อื่น
+	Line weight:	น้ำหนักเส้น:
+	Line color:	สีเส้น:
+	Selected cells	เซลล์ที่เลือก
+	Whole table	ทั้งตาราง
+	Solid line	เส้นทึบ
+	Dashed line	เส้นประ
+	Dotted line	เส้นจุด
+	Double line	เส้นคู่
+	Dash-dot line	เส้นขีดสลับจุด
+	Thick line	เส้นหนา
+	Click a line to give it the pen's line	คลิกเส้นเพื่อใส่เส้นตามปากกาที่เลือก
+	Click or drag along a table's lines to give them the pen's line; again to take it off. Esc stops.	คลิกหรือลากไปตามเส้นของตารางเพื่อใส่เส้นตามปากกา คลิกซ้ำเพื่อลบ กด Esc เพื่อเลิก
+	Files you opened or saved on Google Drive in this browser. Saving goes back to the file on Drive.	ไฟล์ที่เปิดหรือบันทึกบน Google Drive ในเบราว์เซอร์นี้ เมื่อบันทึก จะบันทึกกลับไปที่ไฟล์บน Drive
+	Unsaved changes in this browser	มีการแก้ไขที่ยังไม่ได้บันทึกในเบราว์เซอร์นี้
+	Open with the unsaved changes	เปิดพร้อมการแก้ไขที่ยังไม่ได้บันทึก
+	Open the Google Drive version	เปิดเวอร์ชันบน Google Drive
+	Remove from this list	เอาออกจากรายการนี้
+	About {app}	เกี่ยวกับ{app}
+	AI models	โมเดล AI
+	Licences	สัญญาอนุญาต
+	Version {version}	เวอร์ชัน {version}
+	Version	เวอร์ชัน
+	Platform	แพลตฟอร์ม
+	Based on	พัฒนาต่อยอดจาก
+	Adapted by	ปรับปรุงโดย
+	Licence	สัญญาอนุญาต
+	{project} by the ArtCraft team	{project} โดยทีม ArtCraft
+	MIT or Apache-2.0	MIT หรือ Apache-2.0
+	Original project {project}	โครงการต้นฉบับ {project}
+	Adapted for Thai	ปรับปรุงสำหรับภาษาไทย
+	Original project	โครงการต้นฉบับ
+	The ArtCraft team and the {project} contributors	ทีม ArtCraft และผู้ร่วมพัฒนา {project}
+	Icons: Tabler Icons by Paweł Kuna	ไอคอน: Tabler Icons โดย Paweł Kuna
+	Fonts and the other open-source parts are listed in the NOTICE and ATTRIBUTION files that come with the program.	ฟอนต์และส่วนประกอบโอเพนซอร์สอื่น ๆ ระบุไว้ในไฟล์ NOTICE และ ATTRIBUTION ที่มากับโปรแกรม
+	Interface font: Lomaputta (โลมาบุตร) by wd, thaitux.info, based on Loma by Sirichai Lerdvorawut, © NECTEC 2003, modified by TLWG. GNU GPL 2 or later, with the font exception.	ฟอนต์หน้าจอ: Lomaputta (โลมาบุตร) โดย wd แห่ง thaitux.info ดัดแปลงจาก Loma ออกแบบโดยคุณศิริชัย เลิศวรวุฒิ © NECTEC 2003 ปรับปรุงโดย TLWG (กลุ่มผู้พัฒนาลินุกซ์ไทย) สัญญาอนุญาต GNU GPL รุ่น 2 ขึ้นไป พร้อมข้อยกเว้นสำหรับฟอนต์
+	Web	เว็บ
+	KrubOffice on GitHub	KrubOffice บน GitHub
+	A free, open-source word processor for Thai and English.	โปรแกรมพิมพ์เอกสาร ฟรีและโอเพนซอร์ส สำหรับภาษาไทยและภาษาอังกฤษ
+	Contributed patches	แพตช์ที่ผู้ใช้ส่งมา
+	Editing — edit the document directly	แก้ไข — แก้เอกสารได้โดยตรง
+	Reviewing — edits become suggestions	ตรวจทาน — การแก้ไขเป็นข้อเสนอแนะ
+	View only — no changes or suggestions	ดูอย่างเดียว — ไม่แก้ไขและไม่เสนอแนะ
+	Your name	ชื่อของคุณ
+	Set your name in File › Options	ตั้งชื่อของคุณได้ที่ ไฟล์ › ตัวเลือก
+	Draft in this browser	ฉบับร่างในเบราว์เซอร์นี้
+	Rename…	เปลี่ยนชื่อ…
+	Go to Header	ไปที่หัวกระดาษ
+	Go to Footer	ไปที่ท้ายกระดาษ
+	Picture from File	รูปภาพจากไฟล์
+	Format:	จัดรูปแบบ:
+	No fill	ไม่เติมสี
+	No line	ไม่มีเส้น
+	Compound type:	ชนิดเส้นผสม:
+	Dash type:	ชนิดเส้นประ:
+	Rounded corners	มุมมน
+	Blur:	ความเบลอ:
+	Angle:	มุม:
+	Font size:	ขนาดฟอนต์:
+	Reset to Automatic	กลับเป็นอัตโนมัติ
+	Chart Area	พื้นที่แผนภูมิ
+	Plot Area	พื้นที่พล็อต
+	Horizontal Axis	แกนนอน
+	Vertical Axis	แกนตั้ง
+	Thick Thin	หนาบาง
+	Thin Thick	บางหนา
+	Gridlines have no effects.	เส้นตารางไม่มีเอฟเฟกต์
+	This part shows no text.	ส่วนนี้ไม่มีข้อความ
+	Series {n}	ชุดข้อมูล {n}
+	Blur	ความเบลอ
+	Angle	มุม
+	Distance	ระยะห่าง
+	Font size	ขนาดฟอนต์
+	Recently Used Shapes	รูปร่างที่ใช้ล่าสุด
+	Connector: Elbow	เส้นเชื่อม: หักมุม
+	Connector: Curved	เส้นเชื่อม: โค้ง
+	Connector: Elbow (one bend)	เส้นเชื่อม: หักมุมครั้งเดียว
+	Line: Rising	เส้น: ทแยงขึ้น
+	Rectangle: Rounded Corners	สี่เหลี่ยมผืนผ้า: มุมมน
+	Rectangle: Single Corner Snipped	สี่เหลี่ยมผืนผ้า: ตัดมุมเดียว
+	Rectangle: Top Corners Snipped	สี่เหลี่ยมผืนผ้า: ตัดมุมบน
+	Rectangle: Diagonal Corners Snipped	สี่เหลี่ยมผืนผ้า: ตัดมุมทแยง
+	Rectangle: Top Corners One Rounded and One Snipped	สี่เหลี่ยมผืนผ้า: มุมบนมนหนึ่ง ตัดหนึ่ง
+	Rectangle: Single Corner Rounded	สี่เหลี่ยมผืนผ้า: มนมุมเดียว
+	Rectangle: Top Corners Rounded	สี่เหลี่ยมผืนผ้า: มุมบนมน
+	Rectangle: Diagonal Corners Rounded	สี่เหลี่ยมผืนผ้า: มุมทแยงมน
+	Text Box	กล่องข้อความ
+	Isosceles Triangle	สามเหลี่ยมหน้าจั่ว
+	Right Triangle	สามเหลี่ยมมุมฉาก
+	Parallelogram	สี่เหลี่ยมด้านขนาน
+	Trapezoid	สี่เหลี่ยมคางหมู
+	Trapezoid: Uneven Sides	สี่เหลี่ยมคางหมู: ด้านไม่เท่า
+	Regular Pentagon	ห้าเหลี่ยมด้านเท่า
+	Hexagon	หกเหลี่ยม
+	Heptagon	เจ็ดเหลี่ยม
+	Octagon	แปดเหลี่ยม
+	Decagon	สิบเหลี่ยม
+	Dodecagon	สิบสองเหลี่ยม
+	Partial Circle	วงกลมบางส่วน
+	Quarter Wedge	ลิ่มหนึ่งในสี่
+	Chord	คอร์ดวงกลม
+	Teardrop	หยดน้ำ
+	Frame	กรอบ
+	Corner Tabs: Triangles	แถบมุม: สามเหลี่ยม
+	Corner Tabs: Squares	แถบมุม: สี่เหลี่ยม
+	Corner Tabs: Quarter Circles	แถบมุม: หนึ่งในสี่วงกลม
+	Half Frame	กรอบครึ่ง
+	L-Shape	รูปตัว L
+	Diagonal Stripe	แถบทแยง
+	Cross	กากบาท
+	Plaque	ป้าย
+	Cylinder	ทรงกระบอก
+	Cube	ลูกบาศก์
+	Bevel	ขอบนูน
+	Donut	วงแหวน
+	Block Arc	ส่วนโค้งทึบ
+	Folded Corner	มุมพับ
+	Smiley Face	หน้ายิ้ม
+	Lightning Bolt	สายฟ้า
+	Sun	ดวงอาทิตย์
+	Moon	ดวงจันทร์
+	Cloud	เมฆ
+	Gear: 6 Teeth	เฟือง: 6 ซี่
+	Gear: 9 Teeth	เฟือง: 9 ซี่
+	Funnel	กรวย
+	Arc	ส่วนโค้ง
+	Double Bracket	วงเล็บคู่
+	Double Brace	วงเล็บปีกกาคู่
+	Left Bracket	วงเล็บซ้าย
+	Right Bracket	วงเล็บขวา
+	Left Brace	วงเล็บปีกกาซ้าย
+	Right Brace	วงเล็บปีกกาขวา
+	Chart Marker: Cross Lines	เครื่องหมายแผนภูมิ: เส้นไขว้
+	Chart Marker: Star Lines	เครื่องหมายแผนภูมิ: เส้นดาว
+	Chart Marker: Plus Lines	เครื่องหมายแผนภูมิ: เส้นบวก
+	Arrow: Right	ลูกศร: ขวา
+	Arrow: Left	ลูกศร: ซ้าย
+	Arrow: Up	ลูกศร: ขึ้น
+	Arrow: Down	ลูกศร: ลง
+	Arrow: Left-Right	ลูกศร: ซ้าย-ขวา
+	Arrow: Up-Down	ลูกศร: ขึ้น-ลง
+	Arrow: Quad	ลูกศร: สี่ทิศ
+	Arrow: Left-Right-Up	ลูกศร: ซ้าย-ขวา-ขึ้น
+	Arrow: Bent	ลูกศร: หักงอ
+	Arrow: U-Turn	ลูกศร: กลับรถ
+	Arrow: Curved Right	ลูกศร: โค้งขวา
+	Arrow: Curved Left	ลูกศร: โค้งซ้าย
+	Arrow: Curved Up	ลูกศร: โค้งขึ้น
+	Arrow: Curved Down	ลูกศร: โค้งลง
+	Arrow: Left-Up	ลูกศร: ซ้าย-ขึ้น
+	Arrow: Bent-Up	ลูกศร: หักขึ้น
+	Arrow: Striped Right	ลูกศร: ขวามีแถบ
+	Arrow: Notched Right	ลูกศร: ขวามีรอยบาก
+	Arrow: Pentagon	ลูกศร: ห้าเหลี่ยม
+	Arrow: Chevron	ลูกศร: บั้ง
+	Arrow: Circular	ลูกศร: วงกลม
+	Arrow: Circular Counter-clockwise	ลูกศร: วงกลมทวนเข็มนาฬิกา
+	Arrow: Circular Two-headed	ลูกศร: วงกลมสองหัว
+	Arrow: Swoosh	ลูกศร: โค้งพุ่ง
+	Callout: Right Arrow	คำอธิบาย: ลูกศรขวา
+	Callout: Down Arrow	คำอธิบาย: ลูกศรลง
+	Callout: Left Arrow	คำอธิบาย: ลูกศรซ้าย
+	Callout: Up Arrow	คำอธิบาย: ลูกศรขึ้น
+	Callout: Left-Right Arrow	คำอธิบาย: ลูกศรซ้าย-ขวา
+	Callout: Up-Down Arrow	คำอธิบาย: ลูกศรขึ้น-ลง
+	Callout: Quad Arrow	คำอธิบาย: ลูกศรสี่ทิศ
+	Plus Sign	เครื่องหมายบวก
+	Minus Sign	เครื่องหมายลบ
+	Multiplication Sign	เครื่องหมายคูณ
+	Division Sign	เครื่องหมายหาร
+	Equals	เครื่องหมายเท่ากับ
+	Not Equal	เครื่องหมายไม่เท่ากับ
+	Flowchart: Process	ผังงาน: กระบวนการ
+	Flowchart: Alternate Process	ผังงาน: กระบวนการทางเลือก
+	Flowchart: Decision	ผังงาน: การตัดสินใจ
+	Flowchart: Data	ผังงาน: ข้อมูล
+	Flowchart: Predefined Process	ผังงาน: กระบวนการที่กำหนดไว้
+	Flowchart: Internal Storage	ผังงาน: หน่วยเก็บภายใน
+	Flowchart: Document	ผังงาน: เอกสาร
+	Flowchart: Multidocument	ผังงาน: หลายเอกสาร
+	Flowchart: Terminator	ผังงาน: จุดเริ่มต้น/สิ้นสุด
+	Flowchart: Preparation	ผังงาน: การเตรียมการ
+	Flowchart: Manual Input	ผังงาน: ป้อนข้อมูลด้วยมือ
+	Flowchart: Manual Operation	ผังงาน: ทำงานด้วยมือ
+	Flowchart: Connector	ผังงาน: จุดเชื่อม
+	Flowchart: Off-page Connector	ผังงาน: จุดเชื่อมต่างหน้า
+	Flowchart: Card	ผังงาน: บัตร
+	Flowchart: Punched Tape	ผังงาน: เทปเจาะรู
+	Flowchart: Summing Junction	ผังงาน: จุดรวม
+	Flowchart: Or	ผังงาน: หรือ
+	Flowchart: Collate	ผังงาน: เรียงชุด
+	Flowchart: Sort	ผังงาน: เรียงลำดับ
+	Flowchart: Extract	ผังงาน: แยกออก
+	Flowchart: Merge	ผังงาน: รวม
+	Flowchart: Stored Data	ผังงาน: ข้อมูลที่เก็บไว้
+	Flowchart: Delay	ผังงาน: หน่วงเวลา
+	Flowchart: Sequential Access Storage	ผังงาน: หน่วยเก็บแบบลำดับ
+	Flowchart: Magnetic Disk	ผังงาน: ดิสก์แม่เหล็ก
+	Flowchart: Direct Access Storage	ผังงาน: หน่วยเก็บแบบเข้าถึงโดยตรง
+	Flowchart: Display	ผังงาน: การแสดงผล
+	Flowchart: Offline Storage	ผังงาน: หน่วยเก็บนอกระบบ
+	Explosion: 8 Points	ระเบิด: 8 แฉก
+	Explosion: 14 Points	ระเบิด: 14 แฉก
+	Star: 4 Points	ดาว: 4 แฉก
+	Star: 5 Points	ดาว: 5 แฉก
+	Star: 6 Points	ดาว: 6 แฉก
+	Star: 7 Points	ดาว: 7 แฉก
+	Star: 8 Points	ดาว: 8 แฉก
+	Star: 10 Points	ดาว: 10 แฉก
+	Star: 12 Points	ดาว: 12 แฉก
+	Star: 16 Points	ดาว: 16 แฉก
+	Star: 24 Points	ดาว: 24 แฉก
+	Star: 32 Points	ดาว: 32 แฉก
+	Ribbon: Tilted Up	ริบบิ้น: เอียงขึ้น
+	Ribbon: Tilted Down	ริบบิ้น: เอียงลง
+	Ribbon: Curved and Tilted Up	ริบบิ้น: โค้งเอียงขึ้น
+	Ribbon: Curved and Tilted Down	ริบบิ้น: โค้งเอียงลง
+	Ribbon: Left-Right Fold	ริบบิ้น: พับซ้าย-ขวา
+	Scroll: Vertical	ม้วนกระดาษ: แนวตั้ง
+	Scroll: Horizontal	ม้วนกระดาษ: แนวนอน
+	Double Wave	คลื่นคู่
+	Speech Bubble: Rectangle	กรอบคำพูด: สี่เหลี่ยม
+	Speech Bubble: Rectangle with Corners Rounded	กรอบคำพูด: สี่เหลี่ยมมุมมน
+	Speech Bubble: Oval	กรอบคำพูด: วงรี
+	Thought Bubble: Cloud	กรอบความคิด: เมฆ
+	Callout: Line	คำอธิบาย: เส้น
+	Callout: Bent Line	คำอธิบาย: เส้นหักมุม
+	Callout: Double Bent Line	คำอธิบาย: เส้นหักมุมสองครั้ง
+	Callout: Line with Accent Bar	คำอธิบาย: เส้นมีแถบเน้น
+	Callout: Bent Line with Accent Bar	คำอธิบาย: เส้นหักมุมมีแถบเน้น
+	Callout: Double Bent Line with Accent Bar	คำอธิบาย: เส้นหักมุมสองครั้งมีแถบเน้น
+	Callout: Line with No Border	คำอธิบาย: เส้นไม่มีขอบ
+	Callout: Bent Line with No Border	คำอธิบาย: เส้นหักมุมไม่มีขอบ
+	Callout: Double Bent Line with No Border	คำอธิบาย: เส้นหักมุมสองครั้งไม่มีขอบ
+	Callout: Line with Border and Accent Bar	คำอธิบาย: เส้นมีขอบและแถบเน้น
+	Callout: Bent Line with Border and Accent Bar	คำอธิบาย: เส้นหักมุมมีขอบและแถบเน้น
+	Callout: Double Bent Line with Border and Accent Bar	คำอธิบาย: เส้นหักมุมสองครั้งมีขอบและแถบเน้น
+	Action Button: Go Back or Previous	ปุ่มการทำงาน: ย้อนกลับหรือก่อนหน้า
+	Action Button: Go Forward or Next	ปุ่มการทำงาน: ไปข้างหน้าหรือถัดไป
+	Action Button: Go to Beginning	ปุ่มการทำงาน: ไปที่จุดเริ่มต้น
+	Action Button: Go to End	ปุ่มการทำงาน: ไปที่จุดสิ้นสุด
+	Action Button: Go Home	ปุ่มการทำงาน: ไปหน้าแรก
+	Action Button: Get Information	ปุ่มการทำงาน: ข้อมูล
+	Action Button: Go Back	ปุ่มการทำงาน: ย้อนกลับ
+	Action Button: Video	ปุ่มการทำงาน: วิดีโอ
+	Action Button: Document	ปุ่มการทำงาน: เอกสาร
+	Action Button: Sound	ปุ่มการทำงาน: เสียง
+	Action Button: Help	ปุ่มการทำงาน: วิธีใช้
+	Action Button: Custom	ปุ่มการทำงาน: กำหนดเอง
+	Rectangles	สี่เหลี่ยมผืนผ้า
+	Basic Shapes	รูปร่างพื้นฐาน
+	Block Arrows	ลูกศรแบบทึบ
+	Equation Shapes	เครื่องหมายคณิตศาสตร์
+	Flowchart	ผังงาน
+	Stars and Banners	ดาวและแถบป้าย
+	Callouts	กล่องคำอธิบาย
+	Action Buttons	ปุ่มการทำงาน
+	Curve	เส้นโค้ง
+	Freeform: Shape	รูปอิสระ: รูปร่าง
+	Freeform: Scribble	รูปอิสระ: ลายเส้น
+	Change List Level	เปลี่ยนระดับรายการ
+	Define New Bullet…	กำหนดสัญลักษณ์หัวข้อย่อยใหม่…
+	Define New Bullet	กำหนดสัญลักษณ์หัวข้อย่อยใหม่
+	Bullet character	อักขระสัญลักษณ์หัวข้อย่อย
+	Symbol…	สัญลักษณ์…
+	Get the Missing Fonts	หาฟอนต์ที่ขาด
+	Get the Missing Fonts…	หาฟอนต์ที่ขาด…
+	KhianKrub doesn't know where to get the fonts this document is missing.	เขียนครับยังไม่ทราบแหล่งดาวน์โหลดฟอนต์ที่เอกสารนี้ขาด
+	This document uses fonts that aren't installed	เอกสารนี้ใช้ฟอนต์ที่ยังไม่ได้ติดตั้ง
+	Their text is shown in another font, so it may not look as it was written.	ข้อความในฟอนต์เหล่านี้จึงแสดงด้วยฟอนต์อื่น และอาจดูไม่ตรงกับต้นฉบับ
+	Font in the document	ฟอนต์ในเอกสาร
+	Shown with	แสดงด้วย
+	Get it from	ดาวน์โหลดได้ที่
+	Download from {publisher}	ดาวน์โหลดจาก {publisher}
+	Comes with Windows; not offered on its own	มากับ Windows ไม่มีให้ดาวน์โหลดแยก
+	Its licence limits who may use it: read the terms first.	สัญญาอนุญาตจำกัดผู้ใช้ไว้ โปรดอ่านเงื่อนไขก่อน
+	Fonts come with licence terms. Read the publisher's terms on the download page: following them is up to you.	ฟอนต์แต่ละตัวมีเงื่อนไขการใช้งาน โปรดอ่านเงื่อนไขของผู้เผยแพร่ในหน้าดาวน์โหลด การปฏิบัติตามเงื่อนไขเป็นหน้าที่ของผู้ใช้
+	Download the font, unpack the .zip file, then pick the font files:	ดาวน์โหลดฟอนต์ แตกไฟล์ .zip แล้วเลือกไฟล์ฟอนต์:
+	Or install it for every app: select the font files, right-click and choose Install, then restart KhianKrub.	หรือติดตั้งให้ทุกแอป: เลือกไฟล์ฟอนต์ คลิกขวาแล้วเลือก Install จากนั้นเปิดเขียนครับใหม่
+	Or install it for every app: double-click each font file and choose Install in Font Book, then restart KhianKrub.	หรือติดตั้งให้ทุกแอป: ดับเบิลคลิกไฟล์ฟอนต์แต่ละไฟล์แล้วเลือก Install ใน Font Book จากนั้นเปิดเขียนครับใหม่
+	Or install it for every app: copy the font files to the .local/share/fonts folder in your home folder, then restart KhianKrub.	หรือติดตั้งให้ทุกแอป: คัดลอกไฟล์ฟอนต์ไปไว้ในโฟลเดอร์ .local/share/fonts ในโฟลเดอร์บ้าน จากนั้นเปิดเขียนครับใหม่
+	Tell me where to get a document's missing fonts	บอกแหล่งดาวน์โหลดเมื่อเอกสารขาดฟอนต์
+	Don't show this again	ไม่ต้องแสดงอีก
+	More Styles	สไตล์อื่น
+	Always show text boundaries	แสดงขอบเขตข้อความเสมอ
+	Save as Picture…	บันทึกเป็นรูปภาพ…
+	Select a picture first.	เลือกรูปภาพก่อน
+	Couldn't download {name}: {error}	ดาวน์โหลด {name} ไม่ได้: {error}
+shapes	Lines	เส้น
+	Delete all drafts	ลบฉบับร่างทั้งหมด
+	Delete all your drafts?	ลบฉบับร่างทั้งหมดเลยไหม?
+	Just checking! This clears out every draft this app has saved in this browser on this device, unsaved changes to Google Drive files included. Your settings and the files on Google Drive itself stay right where they are. Want to keep going?	ขอเช็กอีกทีนะ! ฉบับร่างทุกชิ้นที่แอปนี้เก็บไว้ในเบราว์เซอร์บนอุปกรณ์นี้จะถูกล้างออกหมดเลย รวมถึงการแก้ไขที่ยังไม่ได้บันทึกของไฟล์ใน Google Drive ด้วย ส่วนการตั้งค่าและไฟล์บน Google Drive เองยังอยู่ครบเหมือนเดิม ไปต่อเลยไหม?
+	Yes, keep going	ไปต่อเลย
+	Last chance!	โอกาสสุดท้ายแล้วนะ!
+	Once they're gone, they're gone for good. This can't be undone. If there's anything you'd like to keep, download a copy first. Delete all your drafts now?	ลบแล้วหายไปเลยนะ กู้คืนไม่ได้แล้ว ถ้ามีงานไหนอยากเก็บไว้ ดาวน์โหลดสำเนาไว้ก่อนได้เลย จะลบฉบับร่างทั้งหมดตอนนี้เลยไหม?
+	Delete them all	ลบทั้งหมดเลย
+	All drafts deleted.	ลบฉบับร่างทั้งหมดแล้ว
+	Manage Table\nof Contents	จัดการ\nสารบัญ
+	Update All	อัปเดตทั้งหมด
+	In This Document	ในเอกสารนี้
+	Contents	สารบัญ
+	Figures	ภาพ
+	List of Figures	สารบัญภาพ
+	List of Tables	สารบัญตาราง
+	Thai Academic Report	รายงานวิชาการไทย
+	Settings	ตั้งค่า
+	Show levels	จำนวนระดับ
+	Label	ป้าย
+	Each line	แต่ละบรรทัด
+	Title only	ชื่ออย่างเดียว
+	Label and number	ป้ายและหมายเลข
+	Number only	เฉพาะหมายเลข
+	Neither	ไม่แสดงทั้งสองอย่าง
+	Column heading	หัวคอลัมน์
+	{label} over the numbers	{label} เหนือหมายเลข
+	Dots ……	จุด ……
+	Dashes ------	ขีด ------
+	Line ______	เส้น ______
+	Modify Style…	ปรับเปลี่ยนสไตล์…
+	Update	อัปเดต
+	Insert at Cursor	แทรกที่เคอร์เซอร์
+	Not inserted	ยังไม่มี
+	Table of Contents Settings	ตั้งค่าสารบัญ
+	Tables of Contents	สารบัญทั้งหมด
+	A centred heading, หน้า over the page numbers, and the heading again with (ต่อ) on each further page. TOC 2 is indented 1.27 cm.	หัวเรื่องกึ่งกลาง มี “หน้า” เหนือเลขหน้า และหัวเรื่องพร้อม (ต่อ) ในทุกหน้าถัดไป สารบัญระดับ 2 เยื้อง 1.27 ซม.
+	A centred heading, หน้า over the page numbers, and the heading again with (ต่อ) on each further page.	หัวเรื่องกึ่งกลาง มี “หน้า” เหนือเลขหน้า และหัวเรื่องพร้อม (ต่อ) ในทุกหน้าถัดไป
+	Turn on Landscape Pages	ตะแคงตามหน้าแนวนอน
+	On a landscape page in a portrait report, the header and footer turn with the page, so when the report is bound the page number sits and reads where it does on every other page	ในหน้าแนวนอนของรายงานแนวตั้ง หัวกระดาษและท้ายกระดาษจะตะแคงตามหน้า เมื่อเข้าเล่มแล้วเลขหน้าจะอยู่ตำแหน่งเดียวกันและอ่านได้แบบเดียวกับหน้าอื่น
+	Single pages	หน้าเดี่ยว
+pane tile	AutoFit	พอดีอัตโนมัติ
+	Lock	ล็อก
+	Unlock	ปลดล็อก
+	Locked. Unlock it from the right-click menu.	ล็อกอยู่ ปลดล็อกได้จากเมนูคลิกขวา
+	Locked: it can't be moved, resized or edited.	ล็อกอยู่ ย้าย ปรับขนาด และแก้ไขไม่ได้
+	Lists	รายการ
+	Line spacing	ระยะห่างบรรทัด
+	Before paragraph	ก่อนย่อหน้า
+	After paragraph	หลังย่อหน้า
+	Indents	การเยื้อง
+	Columns & Breaks	คอลัมน์และตัวแบ่ง
+	Different first page	หน้าแรกแยกต่างหาก
+	Page Setup…	ตั้งค่าหน้ากระดาษ…
+	Styles Pane	บานหน้าต่างสไตล์
+	This selection	สิ่งที่เลือกอยู่
+	The whole document	ทั้งเอกสาร
+	Choose what this panel shows	เลือกว่าแผงนี้จะแสดงอะไร
+	panel menu	เมนูของแผง
+	Hide Navigation Panel	ซ่อนแผงนำทาง
+	Show Navigation Panel	แสดงแผงนำทาง
+	Hide Side Panel	ซ่อนแผงด้านข้าง
+	Show Side Panel	แสดงแผงด้านข้าง
+	Side panels:	ตำแหน่งแผงข้าง:
+	Navigation left, side panel right	การนำทางซ้าย · แผงข้างขวา
+	Side panel left, Navigation right	แผงข้างซ้าย · การนำทางขวา
+	The side panel shows Text, Page, the selected object and tools such as Comments.	แผงข้างคือแผงข้อความ หน้า วัตถุ และเครื่องมือ เช่น ข้อคิดเห็น
+	Show at start:	แสดงตอนเปิด:
+	Side panel only (default)	เฉพาะแผงข้าง (ค่าเริ่มต้น)
+	Navigation and side panel	การนำทางและแผงข้าง
+	Navigation only	เฉพาะการนำทาง
+	No panels	ไม่แสดง
+	You can still show or hide each panel with the buttons at the top.	ยังเปิดหรือปิดแต่ละแผงได้จากปุ่มด้านบน
+	Everything on this tab	คำสั่งทั้งหมดของแท็บนี้
+	Style Set	ชุดสไตล์
+	Theme	ธีม
+	Page Borders	เส้นขอบหน้า
+	Manage Table of Contents	จัดการสารบัญ
+	Check Accessibility	ตรวจสอบการเข้าถึง
+	Immersive Reader	ตัวอ่านแบบเต็มตา
+	Insert Caption	แทรกคำอธิบาย
+	Mark Entry	ทำเครื่องหมายรายการ
+	Show Comments	แสดงข้อคิดเห็น
+	Spelling & Grammar	การสะกดและไวยากรณ์
+	Switch Modes	สลับโหมด
+	Track Changes	ติดตามการเปลี่ยนแปลง
+	TOC {n}	สารบัญ {n}
+	TOC Heading	หัวเรื่องสารบัญ
+	Hyperlink	ไฮเปอร์ลิงก์
+	Footnote Text	ข้อความเชิงอรรถ
+	Footnote Reference	เครื่องหมายเชิงอรรถ
+	Endnote Text	ข้อความอ้างอิงท้ายเรื่อง
+	Endnote Reference	เครื่องหมายอ้างอิงท้ายเรื่อง
+	Index {n}	ดัชนี {n}
+	Font Size	ขนาดฟอนต์
+	Other	อื่น ๆ
+	Add to the line	เพิ่มลงในแถบ
+	Remove from the line	นำออกจากแถบ
+	Every button on this tab; drag them to arrange the line	ปุ่มทั้งหมดของแท็บนี้ ลากเพื่อจัดแถบคำสั่ง
+	Drag a button onto the line to add it, along it to move it, or off it to remove it	ลากปุ่มขึ้นไปบนแถบเพื่อเพิ่ม ลากไปตามแถบเพื่อย้าย หรือลากออกจากแถบเพื่อนำออก
+	Put this tab's line back as it was	คืนแถบคำสั่งของแท็บนี้เป็นแบบเดิม
+	Comment by	ข้อคิดเห็นโดย
+	Paste Options:	ตัวเลือกการวาง:
+	Keep Source Formatting	คงการจัดรูปแบบต้นฉบับ
+	Drag the buttons you use onto the line…	ลากปุ่มที่ใช้บ่อยขึ้นไปวางบนแถบคำสั่ง…
+	Drag along the line to move a button, or off it to remove it	ลากไปตามแถบเพื่อย้ายปุ่ม หรือลากออกจากแถบเพื่อนำออก
+	Orientation:	แนวกระดาษ:
+	Margins and Orientation	ระยะขอบและแนวกระดาษ
+	Insert a symbol	แทรกสัญลักษณ์
+	Mouse pointer:	ตัวชี้เมาส์:
+	System pointer	ตามระบบ
+	White arrow	ลูกศรขาว
+	Black arrow	ลูกศรดำ
+	Gold arrow	ลูกศรทอง
+	Large arrow	ลูกศรใหญ่
+	Cat	แมว
+	Rabbit	กระต่าย
+	Chick	ลูกเจี๊ยบ
+	Elephant	ช้าง
+	Changes only the arrow. The pointers for typing text, links and resizing stay the system's.	เปลี่ยนเฉพาะลูกศร ตัวชี้สำหรับพิมพ์ข้อความ ลิงก์ และปรับขนาด ยังเป็นแบบของระบบ
+	When creating new documents	เมื่อสร้างเอกสารใหม่
+	Default font:	ฟอนต์เริ่มต้น:
+	Use KhianKrub's default font	กลับไปใช้ฟอนต์เริ่มต้นของเขียนครับ
+	Applies to new blank documents. Open documents, files and templates keep their own fonts.	ใช้กับเอกสารเปล่าที่สร้างใหม่เท่านั้น เอกสารที่เปิดอยู่ ไฟล์ และแม่แบบยังคงใช้ฟอนต์เดิมของตัวเอง
+	A computer without this font shows a similar one in its place.	เครื่องที่ไม่มีฟอนต์นี้จะแสดงด้วยฟอนต์ที่ใกล้เคียงแทน
+	PDF…	PDF…
+	The printer and two-sided printing are chosen in the system print dialog.	เลือกเครื่องพิมพ์และการพิมพ์สองหน้าในหน้าต่างพิมพ์
+	Print the PDF from any viewer.	สั่งพิมพ์ PDF ได้จากโปรแกรมดูใดก็ได้
+	Odd and even	หน้าคี่และคู่
+	Save a copy as	บันทึกสำเนาเป็น
+	Collate copies	เรียงชุดสำเนา
+	PDF document	เอกสาร PDF
+	Word document	เอกสาร Word
+	Word template	แม่แบบ Word
+	Word XML Document	เอกสาร XML ของ Word
+	Word 2003 XML Document	เอกสาร XML ของ Word 2003
+	OpenDocument Text	ข้อความ OpenDocument
+	Rich Text Format	Rich Text Format
+	Web page	หน้าเว็บ
+	Markdown	Markdown
+	LaTeX	LaTeX
+	Plain text	ข้อความธรรมดา
+	Page image	ภาพหน้า
+	Create PDF document	สร้างเอกสาร PDF
+	Create PDF…	สร้าง PDF…
+	Looks the same as when printed; good for sharing or submitting.	หน้าตาเหมือนตอนพิมพ์ เหมาะสำหรับส่งต่อหรือยื่นเอกสาร
+	Include comments and tracked changes	รวมความคิดเห็นและการแก้ไขที่ติดตาม
+	Change file type	เปลี่ยนชนิดไฟล์
+	Microsoft Word	Microsoft Word
+	Open formats	รูปแบบเปิด
+	Web and text	เว็บและข้อความ
+	Need another file type?	ต้องการไฟล์ชนิดอื่น?
+	Go to Export	ไปที่ ส่งออก
+	Update Contents	อัปเดตสารบัญ
+	Update Page Numbers Only	อัปเดตเฉพาะเลขหน้า
+	Keeps text typed into the table	คงข้อความที่แก้เองในสารบัญไว้
+	Update Entire Table	อัปเดตทั้งตาราง
+	Builds the table again from the headings	ดึงหัวข้อจากเนื้อหาใหม่ทั้งหมด
+	Custom Table of Contents…	ปรับแต่งสารบัญ…
+	Remove Table of Contents	ลบสารบัญ
+	Table of Contents options	ตัวเลือกสารบัญ
+	Table of Figures	สารบัญภาพ
+	Table of Tables	สารบัญตาราง
+	Table of Captions	สารบัญคำบรรยาย
+	Update Table of Captions	อัปเดตสารบัญคำบรรยาย
+	Builds the table again from the captions	ดึงคำบรรยายจากเนื้อหาใหม่ทั้งหมด
+	Table of Figures Settings…	ปรับแต่งสารบัญภาพ…
+	Table of Tables Settings…	ปรับแต่งสารบัญตาราง…
+	Table of Captions Settings…	ปรับแต่งสารบัญคำบรรยาย…
+	Remove Table of Figures	ลบสารบัญภาพ
+	Remove Table of Tables	ลบสารบัญตาราง
+	Remove Table of Captions	ลบสารบัญคำบรรยาย
+	Figure Caption	คำบรรยายภาพ
+	Table Caption	คำบรรยายตาราง
+	Update Numbering	อัปเดตเลขลำดับ
+	Numbers every caption again, and the cross-references to them	เรียงเลขคำบรรยายทั้งเอกสารใหม่ รวมถึงการอ้างอิงที่ชี้มา
+	Insert Cross-reference…	แทรกการอ้างอิงโยง…
+	Remove Caption	ลบคำบรรยาย
