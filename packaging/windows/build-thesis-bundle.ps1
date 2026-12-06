@@ -1,6 +1,11 @@
 # Build a portable Windows x64 bundle for ThesisLayout (launcher + KhianKrub + wordcraft-cli)
 $ErrorActionPreference = "Stop"
 
+$CargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+if ((Test-Path $CargoBin) -and ($env:PATH -notlike "*$CargoBin*")) {
+    $env:PATH = "$CargoBin;$env:PATH"
+}
+
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $DistDir = Join-Path $Root "dist\ThesisLayout-windows-x64"
 $ZipPath = Join-Path $Root "dist\ThesisLayout-windows-x64.zip"
