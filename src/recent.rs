@@ -244,7 +244,7 @@ mod tests {
     fn khiankrub_is_read_from_its_own_folder_before_wordcraft_s() {
         let tmp = tempfile::tempdir().unwrap();
         let named = |f: &str| if cfg!(any(target_os = "macos", windows)) { tmp.path().join(f) } else { tmp.path().join(f.to_ascii_lowercase()) };
-        assert_eq!(settings_dir(tmp.path(), App::KhianKrub), named("ThesisLayout"), "neither exists yet");
+        assert_eq!(settings_dir(tmp.path(), App::KhianKrub), named("WunWord"), "neither exists yet");
         std::fs::create_dir_all(named("WordCraft")).unwrap();
         std::fs::write(named("WordCraft").join("ui.json"), "{}").unwrap();
         assert_eq!(settings_dir(tmp.path(), App::KhianKrub), named("WordCraft"), "only the old folder");

@@ -36,7 +36,7 @@ impl App {
     /// The Thai name.
     pub fn thai_name(self) -> &'static str {
         match self {
-            App::KhianKrub => "เขียนครับ (เล่มวิจัย)",
+            App::KhianKrub => "WunWord (เขียนครับ)",
         }
     }
 
@@ -59,7 +59,7 @@ impl App {
     /// The folder names of this program's settings, which hold its recent files (`ui.json`).
     pub fn settings_folders(self) -> &'static [&'static str] {
         match self {
-            App::KhianKrub => &["ThesisLayout", "KhianKrub", "WordCraft"],
+            App::KhianKrub => &["WunWord", "ThesisLayout", "KhianKrub", "WordCraft"],
         }
     }
 

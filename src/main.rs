@@ -18,9 +18,9 @@ use eframe::egui;
 
 #[cfg(any(target_os = "windows", test))]
 mod graphics;
-use thesis_layout::{dispatch, fonts, start, updates};
+use wunword::{dispatch, fonts, start, updates};
 
-const USAGE: &str = "Usage: thesis-layout [FILE...]\n\nOpens each file in KhianKrub (ThesisLayout document editor).\nWith no file, shows the ThesisLayout Start Center.";
+const USAGE: &str = "Usage: wunword [FILE...]\n\nOpens each file in WunWord (5-chapter Thai thesis editor based on KhianKrub).\nWith no file, shows the WunWord Start Center.";
 
 /// The app's resources folder (macOS bundle `Contents/Resources`, else the launcher's folder).
 fn resources_dir() -> Option<std::path::PathBuf> {
@@ -59,7 +59,7 @@ fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("ThesisLayout {}", env!("CARGO_PKG_VERSION"));
+        println!("WunWord {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     // For packaging: each program and the extensions KrubOffice registers for it.
@@ -104,8 +104,8 @@ fn main() {
     #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("ThesisLayout - จัดหน้าเล่มวิจัย")
-            .with_app_id("app.thesislayout.desktop")
+            .with_title("WunWord - จัดหน้าเล่มวิจัย")
+            .with_app_id("app.wunword.desktop")
             .with_icon(app_icon())
             // 16:10, as most laptop screens (owner, 2026-11-24): two rows of five recent files.
             .with_inner_size([1040.0, 650.0])
@@ -122,11 +122,11 @@ fn main() {
     graphics::configure(&mut options, eframe::wgpu::Backends::from_env());
     let resources = resources_dir();
     let result = eframe::run_native(
-        "ThesisLayout",
+        "WunWord",
         options,
         Box::new(move |cc| {
             fonts::install(&cc.egui_ctx, resources.as_deref());
-            let lang = thesis_layout::recent::settings_root().map(|r| updates::Lang::of_programs(&r)).unwrap_or(updates::Lang::Thai);
+            let lang = wunword::recent::settings_root().map(|r| updates::Lang::of_programs(&r)).unwrap_or(updates::Lang::Thai);
             let app = start::StartCenter::new(install, files).with_resources(resources.clone()).with_updates(updates::Updates::load(), lang);
             #[cfg(target_os = "macos")]
             let app = {

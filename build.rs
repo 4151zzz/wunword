@@ -5,7 +5,7 @@ fn main() {
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();
-        res.set_icon("packaging/windows/kruboffice.ico").set("ProductName", "ThesisLayout").set("FileDescription", "ThesisLayout - โปรแกรมจัดหน้าเล่มวิจัย 5 บท");
+        res.set_icon("packaging/windows/kruboffice.ico").set("ProductName", "WunWord").set("FileDescription", "WunWord - โปรแกรมจัดหน้าเล่มวิจัย 5 บท");
         if let Err(e) = res.compile() {
             println!("cargo:warning=KrubOffice icon not embedded: {e}");
         }

@@ -565,11 +565,57 @@ fn nav(app: &mut WordApp, ui: &mut Ui) {
     });
 }
 
-/// Phase 8: Thesis 5-chapter navigation & section completeness checklist.
+/// Unified WunWord Wizard state stored in egui temp data inside the editor.
+#[derive(Clone, Debug)]
+struct EditorThesisWizard {
+    open: bool,
+    profile_id: String,
+    title_th: String,
+    title_en: String,
+    author_th: String,
+    student_id: String,
+    advisor_th: String,
+    program_th: String,
+    faculty_th: String,
+    university_th: String,
+    academic_year_th: String,
+    markdown_path: String,
+    bib_path: String,
+    status: Option<String>,
+}
+
+impl Default for EditorThesisWizard {
+    fn default() -> Self {
+        Self {
+            open: false,
+            profile_id: "standard-th".to_string(),
+            title_th: String::new(),
+            title_en: String::new(),
+            author_th: String::new(),
+            student_id: String::new(),
+            advisor_th: String::new(),
+            program_th: String::new(),
+            faculty_th: String::new(),
+            university_th: String::new(),
+            academic_year_th: "2569".to_string(),
+            markdown_path: String::new(),
+            bib_path: String::new(),
+            status: None,
+        }
+    }
+}
+
+/// Phase 8 + Unified WunWord: Thesis 5-chapter navigation, wizard, format checker & bibliography.
 fn thesis_nav(app: &mut WordApp, ui: &mut Ui) {
-    ui.label(egui::RichText::new("โครงสร้างเล่มวิจัย 5 บท").font(semibold(13.5)));
+    ui.label(egui::RichText::new("WunWord · เล่มวิจัย 5 บท").font(semibold(13.5)));
     ui.add_space(4.0);
+    let wiz_id = egui::Id::new("wunword_editor_wizard");
+    let mut wiz = ui.data(|d| d.get_temp::<EditorThesisWizard>(wiz_id)).unwrap_or_default();
+
     ui.horizontal_wrapped(|ui| {
+        if ui.button("ตัวช่วยสร้างเล่ม (Wizard)…").clicked() {
+            wiz.open = true;
+        }
         if ui.button("สร้างโครง 5 บท").clicked() {
             let _ = app.run("thesis.newTemplate", json!({}));
         }
@@ -593,6 +639,99 @@ fn thesis_nav(app: &mut WordApp, ui: &mut Ui) {
             ui.data_mut(|d| d.insert_temp(egui::Id::new("thesis_citation_audit"), audit));
         }
     });
+
+    if wiz.open {
+        let mut open = wiz.open;
+        egui::Window::new("WunWord · สร้างเล่มวิจัย 5 บทอัตโนมัติ")
+            .open(&mut open)
+            .resizable(false)
+            .default_width(480.0)
+            .show(ui.ctx(), |ui| {
+                let profiles = [
+                    ("standard-th", "มาตรฐานทั่วไป (TH Sarabun New 16 pt, ก ข ค)"),
+                    ("roman-front", "มาตรฐานสากล (เลขหน้าส่วนต้น i, ii, iii)"),
+                    ("compact-1in", "ขอบ 1 นิ้วรอบด้าน (ระยะบรรทัด 1.0)"),
+                ];
+                let current_label = profiles.iter().find(|(id, _)| *id == wiz.profile_id).map(|(_, l)| *l).unwrap_or(profiles[0].1);
+                ui.horizontal(|ui| {
+                    ui.label("โปรไฟล์:");
+                    egui::ComboBox::from_id_salt("wunword-wiz-profile").width(320.0).selected_text(current_label).show_ui(ui, |ui| {
+                        for (id, label) in profiles {
+                            ui.selectable_value(&mut wiz.profile_id, id.to_string(), label);
+                        }
+                    });
+                });
+                egui::Grid::new("wunword-wiz-grid").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+                    let mut row = |label: &str, buf: &mut String, hint: &str| {
+                        ui.label(label);
+                        ui.add(egui::TextEdit::singleline(buf).hint_text(hint).desired_width(310.0));
+                        ui.end_row();
+                    };
+                    row("ชื่อเรื่อง (ไทย):", &mut wiz.title_th, "เช่น ระบบจัดหน้าเล่มวิจัยอัตโนมัติ");
+                    row("ชื่อเรื่อง (EN):", &mut wiz.title_en, "Automated Thesis Layout System");
+                    row("ชื่อผู้วิจัย:", &mut wiz.author_th, "เช่น นายสมชาย ใจดี");
+                    row("รหัสนักศึกษา:", &mut wiz.student_id, "เช่น 65010001");
+                    row("อาจารย์ที่ปรึกษา:", &mut wiz.advisor_th, "เช่น รศ.ดร.วิชัย เก่งมาก");
+                    row("สาขาวิชา:", &mut wiz.program_th, "เช่น วิทยาการคอมพิวเตอร์");
+                    row("คณะ:", &mut wiz.faculty_th, "เช่น คณะวิทยาศาสตร์");
+                    row("สถาบัน:", &mut wiz.university_th, "เช่น มหาวิทยาลัย...");
+                    row("ปีการศึกษา:", &mut wiz.academic_year_th, "2569");
+                    row("ไฟล์ .md (ถ้ามี):", &mut wiz.markdown_path, "เช่น examples/sample-thesis.md");
+                    row("ไฟล์ .bib/.ris:", &mut wiz.bib_path, "เช่น refs.bib (ไม่บังคับ)");
+                });
+                if let Some(msg) = &wiz.status {
+                    ui.label(egui::RichText::new(msg).small());
+                }
+                ui.add_space(6.0);
+                if ui.button("สร้างเล่มในตัวแก้ไขทันที").clicked() {
+                    let mut meta = serde_json::Map::new();
+                    let put = |m: &mut serde_json::Map<String, Value>, k: &str, val: &str| {
+                        if !val.trim().is_empty() {
+                            m.insert(k.to_string(), Value::String(val.trim().to_string()));
+                        }
+                    };
+                    put(&mut meta, "titleTh", &wiz.title_th);
+                    put(&mut meta, "titleEn", &wiz.title_en);
+                    put(&mut meta, "authorTh", &wiz.author_th);
+                    put(&mut meta, "studentId", &wiz.student_id);
+                    put(&mut meta, "advisorTh", &wiz.advisor_th);
+                    put(&mut meta, "programTh", &wiz.program_th);
+                    put(&mut meta, "facultyTh", &wiz.faculty_th);
+                    put(&mut meta, "universityTh", &wiz.university_th);
+                    put(&mut meta, "academicYearTh", &wiz.academic_year_th);
+
+                    let md_trimmed = wiz.markdown_path.trim();
+                    let res = if !md_trimmed.is_empty() {
+                        match std::fs::read_to_string(md_trimmed) {
+                            Ok(md) => app.run("thesis.importMarkdown", json!({"markdown": md, "profile": wiz.profile_id, "meta": meta})),
+                            Err(e) => Err(e.to_string()),
+                        }
+                    } else {
+                        app.run("thesis.newTemplate", json!({"profile": wiz.profile_id, "meta": meta}))
+                    };
+                    match res {
+                        Ok(_) => {
+                            let bib_trimmed = wiz.bib_path.trim();
+                            if !bib_trimmed.is_empty()
+                                && let Ok(bib_txt) = std::fs::read_to_string(bib_trimmed)
+                            {
+                                let _ = app.run("thesis.importBib", json!({"text": bib_txt}));
+                                let _ = app.run("thesis.rebuildBibliography", json!({"style": "apa7"}));
+                            }
+                            wiz.status = Some("สร้างเล่มวิจัย 5 บทในตัวแก้ไขเรียบร้อยแล้ว".to_string());
+                            wiz.open = false;
+                        }
+                        Err(e) => {
+                            wiz.status = Some(format!("เกิดข้อผิดพลาด: {e}"));
+                        }
+                    }
+                }
+            });
+        if !open {
+            wiz.open = false;
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(wiz_id, wiz));
     ui.separator();
 
     let paths = app.session.doc.para_paths(StoryRef::Body);

@@ -1,4 +1,4 @@
-name: ThesisLayout CI
+name: WunWord CI
 
 on:
   push:

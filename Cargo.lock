@@ -3193,25 +3193,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "thesis-layout"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "egui_kittest",
- "env_logger",
- "fmv-macos-events",
- "image",
- "log",
- "pollster 0.4.0",
- "rfd",
- "serde",
- "serde_json",
- "tempfile",
- "ureq",
- "winresource",
-]
-
-[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4318,6 +4299,25 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "wunword"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui_kittest",
+ "env_logger",
+ "fmv-macos-events",
+ "image",
+ "log",
+ "pollster 0.4.0",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "winresource",
+]
 
 [[package]]
 name = "x11-dl"

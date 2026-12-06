@@ -1,13 +1,13 @@
 [package]
-name = "thesis-layout"
+name = "wunword"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "ThesisLayout for the desktop: 5-chapter Thai thesis & research document formatter based on KhianKrub"
+description = "WunWord: 5-chapter Thai thesis & research document formatter (based on KrubOffice / KhianKrub & WordCraft)"
 publish = false
 
 [[bin]]
-name = "thesis-layout"
+name = "wunword"
 path = "src/main.rs"
 
 [dependencies]

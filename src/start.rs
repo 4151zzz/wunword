@@ -654,9 +654,9 @@ impl StartCenter {
                 logo(&ui.painter_at(r), r);
                 if !compact {
                     ui.add_space(2.0);
-                    ui.label(RichText::new("Thesis").font(bold(19.0)).color(p.text));
+                    ui.label(RichText::new("Wun").font(bold(19.0)).color(p.text));
                     ui.add_space(-ui.spacing().item_spacing.x);
-                    ui.label(RichText::new("Layout").font(bold(19.0)).color(p.accent));
+                    ui.label(RichText::new("Word").font(bold(19.0)).color(p.accent));
                 }
                 ui.add_space(if compact { 6.0 } else { 14.0 });
                 for app in App::ALL {
@@ -964,7 +964,7 @@ fn pointer_name(ptr: crate::pointer::Pointer) -> &'static str {
     }
 }
 
-/// About ThesisLayout. Returns true to close.
+/// About WunWord. Returns true to close.
 fn about_body(ui: &mut egui::Ui, p: &Palette) -> bool {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
@@ -973,20 +973,20 @@ fn about_body(ui: &mut egui::Ui, p: &Palette) -> bool {
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.label(RichText::new("Thesis").font(bold(22.0)).color(p.text));
-                ui.label(RichText::new("Layout").font(bold(22.0)).color(p.accent));
+                ui.label(RichText::new("Wun").font(bold(22.0)).color(p.text));
+                ui.label(RichText::new("Word").font(bold(22.0)).color(p.accent));
             });
-            ui.label(RichText::new(format!("รุ่น {} · จัดหน้าเล่มวิจัย 5 บท (ฐาน KhianKrub)", env!("CARGO_PKG_VERSION"))).size(13.0).color(p.sub));
+            ui.label(RichText::new(format!("รุ่น {} · จัดหน้าเล่มวิจัย 5 บท", env!("CARGO_PKG_VERSION"))).size(13.0).color(p.sub));
         });
     });
     ui.add_space(8.0);
-    ui.label(RichText::new("เขียนครับ คิดครับ และพูดครับ รวมไว้ในแอปเดียว เปิดไฟล์ไหน KrubOffice ก็เลือกโปรแกรมให้เอง").size(13.5).color(p.text));
-    ui.label(RichText::new("ไฟล์ของท่านอยู่ในเครื่องของท่าน ไม่ได้อยู่ที่ผมครับ").size(13.0).color(p.sub));
-    ui.label(RichText::new("โอเพนซอร์ส ใช้สัญญาอนุญาต MIT หรือ Apache-2.0").size(13.0).color(p.sub));
+    ui.label(RichText::new("โปรแกรมจัดหน้าเล่มวิจัยและโครงงาน 5 บทภาษาไทย").size(13.5).color(p.text));
+    ui.label(RichText::new("ต่อยอดจาก KrubOffice / KhianKrub และ WordCraft (MIT OR Apache-2.0)").size(13.0).color(p.sub));
     ui.add_space(6.0);
     for (text, url) in [
-        ("Repository: wunword", "https://github.com/4151zzz/wunword"),
-        ("ฐาน KhianKrub / KrubOffice", "https://kruboffice.app/"),
+        ("WunWord (GitHub)", "https://github.com/4151zzz/wunword"),
+        ("เครดิตต้นฉบับ: KrubOffice / KhianKrub", "https://github.com/chanonss/kruboffice-desktop"),
+        ("เครดิตต้นฉบับ: WordCraft (storytold)", "https://github.com/storytold/wordcraft"),
     ] {
         ui.hyperlink_to(RichText::new(text).size(13.0), url);
     }

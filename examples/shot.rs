@@ -8,15 +8,15 @@
 use std::path::PathBuf;
 
 use eframe::egui;
-use thesis_layout::dispatch::{App, app_for};
-use thesis_layout::recent::Recent;
-use thesis_layout::start::{StartCenter, Window};
-use thesis_layout::updates::{Lang, Platform, Settings, Updates};
+use wunword::dispatch::{App, app_for};
+use wunword::recent::Recent;
+use wunword::start::{StartCenter, Window};
+use wunword::updates::{Lang, Platform, Settings, Updates};
 
 /// The update check in one of its states, with no network.
 fn updates(state: &str) -> Option<(Updates, Lang)> {
-    let offline = || -> thesis_layout::updates::Fetch { Box::new(|| std::sync::mpsc::channel().1) };
-    let on = Settings { check: Some(true), checked_on: thesis_layout::updates::today(), skipped: String::new() };
+    let offline = || -> wunword::updates::Fetch { Box::new(|| std::sync::mpsc::channel().1) };
+    let on = Settings { check: Some(true), checked_on: wunword::updates::today(), skipped: String::new() };
     let feed = |v: &str| {
         serde_json::json!({"version": v, "files": {
             "macos": {"url": format!("https://github.com/chanonss/kruboffice-desktop/releases/download/v{v}/a.dmg")},
@@ -32,7 +32,7 @@ fn updates(state: &str) -> Option<(Updates, Lang)> {
         }
         "latest-en" => {
             let mut u = Updates::new(on, None, offline(), Platform::this());
-            u.take_answer(Ok(feed(thesis_layout::updates::current())), true);
+            u.take_answer(Ok(feed(wunword::updates::current())), true);
             Some((u, Lang::English))
         }
         _ => None,
@@ -85,13 +85,13 @@ fn main() {
         });
         // The cat pointer over the Start Center (the other shots keep the system's).
         if name == "settings-pointer" {
-            app.set_pointer(thesis_layout::pointer::Pointer::Cat);
+            app.set_pointer(wunword::pointer::Pointer::Cat);
         }
         let mut fonts_done = false;
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(w, h)).with_pixels_per_point(2.0).wgpu().build_ui_state(
             move |ui, app: &mut StartCenter| {
                 if !fonts_done {
-                    thesis_layout::fonts::install(ui.ctx(), resources.as_deref());
+                    wunword::fonts::install(ui.ctx(), resources.as_deref());
                     ui.ctx().set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
                     fonts_done = true;
                 }
