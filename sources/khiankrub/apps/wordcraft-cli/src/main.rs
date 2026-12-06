@@ -49,6 +49,8 @@ USAGE:
                                               import-md <in.md> <out.docx|pdf> [--profile ID|FILE.json] [--meta FILE.json]
                                               update <in.docx> [--save OUT]
                                               check <in.docx> [--profile ID|FILE.json] [--fix] [--save OUT]
+                                              import-bib <in.docx> <refs.bib|ris> [--style apa7|ieee] [--save OUT]
+                                              audit-bib <in.docx>
                                               profiles | meta-sample (print built-in JSON configs)
   wordcraft-cli [<command>] -h | --help       this help
   wordcraft-cli --version
@@ -253,6 +255,7 @@ const ZOTERO_OPTIONS: &[OptionSpec] = &[
 const THESIS_OPTIONS: &[OptionSpec] = &[
     OptionSpec { name: "--profile", takes_value: true },
     OptionSpec { name: "--meta", takes_value: true },
+    OptionSpec { name: "--style", takes_value: true },
     OptionSpec { name: "--fix", takes_value: false },
     OptionSpec { name: "--save", takes_value: true },
 ];
@@ -603,6 +606,28 @@ fn run<S: AsRef<OsStr>>(args: &[S]) -> Result<(), Failure> {
                         eprintln!("auto-fixed {fixed} items and saved {out}");
                     }
                     let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+                    write_stdout(|o| writeln!(o, "{json}"))?;
+                }
+                "import-bib" => {
+                    let inp = pos(1)?;
+                    let bib_path = pos(2)?;
+                    let mut sess = open(&inp)?;
+                    let bib_txt = std::fs::read_to_string(&bib_path).map_err(|e| format!("cannot read `{bib_path}`: {e}"))?;
+                    let added = wordcraft_engine::thesis::import_bibliography_sources(&mut sess.doc, &bib_txt);
+                    let style = arg_value(&rest, "--style")
+                        .and_then(|s| wordcraft_engine::thesis::ThesisBibStyle::parse(&s))
+                        .unwrap_or(wordcraft_engine::thesis::ThesisBibStyle::Apa7);
+                    let entries = wordcraft_engine::thesis::rebuild_thesis_bibliography(&mut sess, style);
+                    let out = arg_value(&rest, "--save").unwrap_or(inp);
+                    let bytes = wordcraft_engine::thesis::export_thesis_bytes(&sess, &out).map_err(|e| e.to_string())?;
+                    std::fs::write(&out, bytes).map_err(|e| format!("cannot write `{out}`: {e}"))?;
+                    eprintln!("imported {added} sources, rebuilt {entries} bibliography entries -> {out}");
+                }
+                "audit-bib" => {
+                    let inp = pos(1)?;
+                    let sess = open(&inp)?;
+                    let audit = wordcraft_engine::thesis::audit_thesis_citations(&sess.doc);
+                    let json = serde_json::to_string_pretty(&audit).map_err(|e| e.to_string())?;
                     write_stdout(|o| writeln!(o, "{json}"))?;
                 }
                 other => return Err(format!("unknown thesis subcommand `{other}`\n\n{USAGE}").into()),

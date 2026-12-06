@@ -1479,6 +1479,432 @@ pub fn auto_fix_thesis_format(doc: &mut Document, profile: &ThesisProfile) -> us
     fixed
 }
 
+/// Bibliography citation style for Thai theses (Phase 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ThesisBibStyle {
+    #[default]
+    Apa7,
+    Ieee,
+}
+
+impl ThesisBibStyle {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "apa" | "apa7" => Some(Self::Apa7),
+            "ieee" => Some(Self::Ieee),
+            _ => None,
+        }
+    }
+}
+
+fn clean_bib_val(raw: &str) -> String {
+    let mut s = raw.trim().trim_end_matches(',').trim().to_string();
+    if (s.starts_with('{') && s.ends_with('}')) || (s.starts_with('"') && s.ends_with('"')) {
+        if let Some(inner) = s.get(1..s.len().saturating_sub(1)) {
+            s = inner.to_string();
+        }
+    }
+    s.replace(['{', '}'], "").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Phase 5: Parse BibTeX entries (`@article`, `@book`, `@inproceedings`, `@misc`, etc.) into
+/// `wordcraft_doc::Source` items.
+pub fn parse_bibtex_sources(bib: &str) -> Vec<wordcraft_doc::Source> {
+    let mut out = Vec::new();
+    let mut rest = bib;
+    while let Some(at_pos) = rest.find('@') {
+        let after_at = rest.get(at_pos + 1..).unwrap_or("");
+        let Some(brace_pos) = after_at.find('{') else { break };
+        let entry_type = after_at.get(..brace_pos).unwrap_or("").trim().to_ascii_lowercase();
+        let body_start = after_at.get(brace_pos + 1..).unwrap_or("");
+
+        // Find matching closing brace for this entry.
+        let mut depth = 1i32;
+        let mut end_byte = body_start.len();
+        for (bi, ch) in body_start.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end_byte = bi;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let entry_body = body_start.get(..end_byte).unwrap_or("");
+        rest = body_start.get(end_byte..).unwrap_or("");
+
+        let Some(first_comma) = entry_body.find(',') else { continue };
+        let tag = entry_body.get(..first_comma).unwrap_or("").trim().to_string();
+        if tag.is_empty() {
+            continue;
+        }
+        let mut src = wordcraft_doc::Source {
+            tag,
+            kind: match entry_type.as_str() {
+                "article" => "article".to_string(),
+                "inproceedings" | "conference" => "conference".to_string(),
+                "inbook" | "incollection" => "bookSection".to_string(),
+                "phdthesis" | "mastersthesis" | "techreport" => "report".to_string(),
+                "online" | "webpage" => "website".to_string(),
+                _ => "book".to_string(),
+            },
+            ..Default::default()
+        };
+
+        let fields_str = entry_body.get(first_comma + 1..).unwrap_or("");
+        for line in fields_str.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Some(eq) = trimmed.find('=') else { continue };
+            let key = trimmed.get(..eq).unwrap_or("").trim().to_ascii_lowercase();
+            let val = clean_bib_val(trimmed.get(eq + 1..).unwrap_or(""));
+            match key.as_str() {
+                "author" => src.author = val.replace(" and ", "; "),
+                "title" => src.title = val,
+                "year" => src.year = val,
+                "publisher" => src.publisher = val,
+                "address" | "location" => src.city = val,
+                "journal" | "booktitle" => src.journal = val,
+                "volume" => src.volume = val,
+                "number" | "issue" => src.issue = val,
+                "pages" => src.pages = val.replace("--", "-"),
+                "url" => src.url = val,
+                "doi" => src.doi = val,
+                "edition" => src.edition = val,
+                "editor" => src.editor = val.replace(" and ", "; "),
+                _ => {}
+            }
+        }
+        out.push(src);
+    }
+    out
+}
+
+/// Phase 5: Parse RIS entries (`TY  -` ... `ER  -`) into `wordcraft_doc::Source` items.
+pub fn parse_ris_sources(ris: &str) -> Vec<wordcraft_doc::Source> {
+    let mut out = Vec::new();
+    let mut cur: Option<wordcraft_doc::Source> = None;
+    let mut authors: Vec<String> = Vec::new();
+    let mut sp = String::new();
+    let mut ep = String::new();
+    let mut auto_idx = 1usize;
+
+    let flush = |cur: &mut Option<wordcraft_doc::Source>,
+                 authors: &mut Vec<String>,
+                 sp: &mut String,
+                 ep: &mut String,
+                 out: &mut Vec<wordcraft_doc::Source>,
+                 auto_idx: &mut usize| {
+        if let Some(mut s) = cur.take() {
+            if !authors.is_empty() {
+                s.author = authors.join("; ");
+            }
+            if !sp.is_empty() {
+                s.pages = if ep.is_empty() { sp.clone() } else { format!("{sp}-{ep}") };
+            }
+            if s.tag.is_empty() {
+                s.tag = format!("ref{auto_idx}");
+                *auto_idx += 1;
+            }
+            out.push(s);
+        }
+        authors.clear();
+        sp.clear();
+        ep.clear();
+    };
+
+    for raw_line in ris.lines() {
+        let line = raw_line.trim_end();
+        if line.len() < 6 || line.get(2..6) != Some("  - ") {
+            continue;
+        }
+        let code = line.get(..2).unwrap_or("");
+        let val = line.get(6..).unwrap_or("").trim();
+        match code {
+            "TY" => {
+                flush(&mut cur, &mut authors, &mut sp, &mut ep, &mut out, &mut auto_idx);
+                let kind = match val {
+                    "JOUR" => "article",
+                    "CONF" | "CPAPER" => "conference",
+                    "CHAP" => "bookSection",
+                    "ELEC" => "website",
+                    "RPRT" | "THES" => "report",
+                    _ => "book",
+                };
+                cur = Some(wordcraft_doc::Source { kind: kind.to_string(), ..Default::default() });
+            }
+            "ER" => flush(&mut cur, &mut authors, &mut sp, &mut ep, &mut out, &mut auto_idx),
+            _ => {
+                if let Some(s) = &mut cur {
+                    match code {
+                        "ID" => s.tag = val.to_string(),
+                        "AU" | "A1" => authors.push(val.to_string()),
+                        "TI" | "T1" => s.title = val.to_string(),
+                        "PY" | "Y1" => s.year = val.chars().take(4).collect(),
+                        "PB" => s.publisher = val.to_string(),
+                        "CY" => s.city = val.to_string(),
+                        "JO" | "JF" | "T2" => s.journal = val.to_string(),
+                        "VL" => s.volume = val.to_string(),
+                        "IS" => s.issue = val.to_string(),
+                        "SP" => sp = val.to_string(),
+                        "EP" => ep = val.to_string(),
+                        "UR" => s.url = val.to_string(),
+                        "DO" => s.doi = val.to_string(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    flush(&mut cur, &mut authors, &mut sp, &mut ep, &mut out, &mut auto_idx);
+    out
+}
+
+/// Phase 5: Auto-detect BibTeX or RIS and merge new sources into `doc.sources` (deduplicating by tag).
+pub fn import_bibliography_sources(doc: &mut Document, input: &str) -> usize {
+    let parsed = if input.contains("TY  -") { parse_ris_sources(input) } else { parse_bibtex_sources(input) };
+    let mut added = 0usize;
+    for src in parsed {
+        if !doc.sources.iter().any(|existing| existing.tag == src.tag) {
+            doc.sources.push(src);
+            added += 1;
+        }
+    }
+    added
+}
+
+fn is_thai_first(s: &str) -> bool {
+    s.trim_start().chars().next().is_some_and(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c))
+}
+
+/// Phase 5: Sort sources in Thai academic order: Thai entries first (ก–ฮ), then English/Latin (A–Z).
+pub fn sort_sources_thai_first(sources: &[wordcraft_doc::Source]) -> Vec<wordcraft_doc::Source> {
+    let mut v = sources.to_vec();
+    v.sort_by(|a, b| {
+        let a_key = if a.author.trim().is_empty() { &a.title } else { &a.author };
+        let b_key = if b.author.trim().is_empty() { &b.title } else { &b.author };
+        let a_th = is_thai_first(a_key);
+        let b_th = is_thai_first(b_key);
+        b_th.cmp(&a_th)
+            .then_with(|| a_key.to_lowercase().cmp(&b_key.to_lowercase()))
+            .then_with(|| a.year.cmp(&b.year))
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+    v
+}
+
+/// Phase 5: Format an in-text citation in APA 7 (`(ผู้แต่ง, ปี)`) or IEEE (`[n]`).
+pub fn format_in_text_citation(src: &wordcraft_doc::Source, style: ThesisBibStyle, n: usize, pages: &str) -> String {
+    match style {
+        ThesisBibStyle::Ieee => {
+            if pages.trim().is_empty() {
+                format!("[{n}]")
+            } else {
+                format!("[{n}, p. {}]", pages.trim())
+            }
+        }
+        ThesisBibStyle::Apa7 => {
+            let first_author = src.author.split(';').next().unwrap_or("").trim();
+            let short_author = if is_thai_first(first_author) {
+                first_author.to_string()
+            } else {
+                first_author.split(',').next().unwrap_or(first_author).trim().to_string()
+            };
+            let lead = if short_author.is_empty() { src.title.as_str() } else { short_author.as_str() };
+            let yr = if src.year.trim().is_empty() { "n.d." } else { src.year.trim() };
+            if pages.trim().is_empty() {
+                format!("({lead}, {yr})")
+            } else {
+                format!("({lead}, {yr}, p. {})", pages.trim())
+            }
+        }
+    }
+}
+
+/// Phase 5: Format one bibliography entry in APA 7 (Thai/English) or IEEE.
+pub fn format_thesis_bib_entry(src: &wordcraft_doc::Source, style: ThesisBibStyle, n: usize) -> String {
+    let authors = src.author.replace("; ", ", ");
+    let yr = if src.year.trim().is_empty() { "ม.ป.ป." } else { src.year.trim() };
+    match style {
+        ThesisBibStyle::Ieee => {
+            let mut parts = vec![format!("[{n}]")];
+            if !authors.is_empty() {
+                parts.push(format!("{authors},"));
+            }
+            if !src.title.is_empty() {
+                parts.push(format!("\"{},\"", src.title));
+            }
+            if !src.journal.is_empty() {
+                parts.push(format!("{},", src.journal));
+            } else if !src.publisher.is_empty() {
+                parts.push(format!("{},", src.publisher));
+            }
+            if !src.volume.is_empty() {
+                parts.push(format!("vol. {},", src.volume));
+            }
+            if !src.pages.is_empty() {
+                parts.push(format!("pp. {},", src.pages));
+            }
+            parts.push(format!("{yr}."));
+            if !src.doi.is_empty() {
+                parts.push(format!("doi: {}.", src.doi));
+            }
+            parts.join(" ")
+        }
+        ThesisBibStyle::Apa7 => {
+            let mut out = String::new();
+            if !authors.is_empty() {
+                out.push_str(&authors);
+                if !out.ends_with('.') {
+                    out.push('.');
+                }
+                out.push(' ');
+            }
+            out.push_str(&format!("({yr}). "));
+            if !src.title.is_empty() {
+                out.push_str(&src.title);
+                if !out.ends_with('.') {
+                    out.push('.');
+                }
+                out.push(' ');
+            }
+            if !src.journal.is_empty() {
+                out.push_str(&src.journal);
+                if !src.volume.is_empty() {
+                    out.push_str(&format!(", {}", src.volume));
+                    if !src.issue.is_empty() {
+                        out.push_str(&format!("({})", src.issue));
+                    }
+                }
+                if !src.pages.is_empty() {
+                    out.push_str(&format!(", {}", src.pages));
+                }
+                out.push('.');
+            } else if !src.publisher.is_empty() {
+                if !src.city.is_empty() {
+                    out.push_str(&format!("{}: ", src.city));
+                }
+                out.push_str(&src.publisher);
+                out.push('.');
+            }
+            if !src.doi.is_empty() {
+                out.push_str(&format!(" https://doi.org/{}", src.doi.trim_start_matches("https://doi.org/")));
+            } else if !src.url.is_empty() {
+                out.push_str(&format!(" {}", src.url));
+            }
+            out.trim().to_string()
+        }
+    }
+}
+
+/// Phase 5: Rebuild the `บรรณานุกรม` section with sorted entries (Thai first, then English)
+/// and hanging indentation (0.5 in = 36 pt).
+pub fn rebuild_thesis_bibliography(s: &mut Session, style: ThesisBibStyle) -> usize {
+    let sorted = if style == ThesisBibStyle::Apa7 {
+        sort_sources_thai_first(&s.doc.sources)
+    } else {
+        s.doc.sources.clone()
+    };
+
+    // Locate `บรรณานุกรม` heading; remove existing placeholder/entries up to next Heading1 or section break.
+    let bib_idx = s.doc.body.iter().position(|b| match &**b {
+        Block::Para(p) => {
+            let t = p.plain_text();
+            let tr = t.trim();
+            tr == "บรรณานุกรม" || tr == "เอกสารอ้างอิง" || tr.eq_ignore_ascii_case("References")
+        }
+        _ => false,
+    });
+
+    let insert_at = if let Some(idx) = bib_idx {
+        let mut end = idx + 1;
+        while let Some(b) = s.doc.body.get(end) {
+            match &**b {
+                Block::Para(p) if p.section.is_some() || p.props.style.as_deref() == Some("Heading1") => break,
+                _ => end += 1,
+            }
+        }
+        s.doc.body.drain(idx + 1..end);
+        idx + 1
+    } else {
+        s.doc.body.push(para_block(plain_para("บรรณานุกรม", "Heading1")));
+        s.doc.body.len()
+    };
+
+    let mut entries: Blocks = Vec::with_capacity(sorted.len());
+    for (i, src) in sorted.iter().enumerate() {
+        let line = format_thesis_bib_entry(src, style, i + 1);
+        let mut p = plain_para(&line, "Normal");
+        p.props.align = Some(Align::Left);
+        p.props.indent_left = Some(36.0);
+        p.props.indent_first = Some(-36.0);
+        entries.push(para_block(p));
+    }
+    let count = entries.len();
+    for (offset, blk) in entries.into_iter().enumerate() {
+        s.doc.body.insert(insert_at + offset, blk);
+    }
+    s.doc.ensure_nonempty();
+    s.clamp_selection();
+    count
+}
+
+/// Cross-check result between in-text `CITATION` fields and `Document::sources` (Phase 5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CitationAudit {
+    pub total_sources: usize,
+    pub total_citations: usize,
+    pub cited_but_missing_source: Vec<String>,
+    pub in_sources_but_uncited: Vec<String>,
+}
+
+/// Phase 5: Audit all `CITATION <tag>` fields in `doc` against `doc.sources` to catch
+/// dangling citations and uncited bibliography entries.
+pub fn audit_thesis_citations(doc: &Document) -> CitationAudit {
+    let mut cited_tags: Vec<String> = Vec::new();
+    for path in doc.para_paths(StoryRef::Body) {
+        let Some(p) = doc.para(StoryRef::Body, &path) else { continue };
+        for obj in &p.objects {
+            if let InlineObject::Field { instr, .. } = obj {
+                let parts: Vec<&str> = instr.split_whitespace().collect();
+                if parts.first().is_some_and(|name| name.eq_ignore_ascii_case("CITATION"))
+                    && let Some(tag) = parts.get(1)
+                    && !cited_tags.iter().any(|t| t == tag)
+                {
+                    cited_tags.push((*tag).to_string());
+                }
+            }
+        }
+    }
+
+    let cited_but_missing_source: Vec<String> = cited_tags
+        .iter()
+        .filter(|tag| !doc.sources.iter().any(|s| &s.tag == *tag))
+        .cloned()
+        .collect();
+    let in_sources_but_uncited: Vec<String> = doc
+        .sources
+        .iter()
+        .filter(|s| !cited_tags.iter().any(|t| t == &s.tag))
+        .map(|s| s.tag.clone())
+        .collect();
+
+    CitationAudit {
+        total_sources: doc.sources.len(),
+        total_citations: cited_tags.len(),
+        cited_but_missing_source,
+        in_sources_but_uncited,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1649,5 +2075,76 @@ $$E = mc^2$$
         assert!(fixed > 0);
         let after = check_thesis_format(&s.doc, &profile);
         assert_eq!(after.issue_count, 0, "remaining issues: {:?}", after.issues);
+    }
+
+    #[test]
+    fn bibtex_ris_import_thai_english_sort_and_citation_audit() {
+        let bib = r#"
+@book{smith2025,
+  author = {Smith, John},
+  title = {Automated Layout},
+  year = {2025},
+  publisher = {Tech Press},
+}
+@article{somchai2569,
+  author = {สมชาย ใจดี},
+  title = {การจัดหน้าเล่มวิจัย},
+  journal = {วารสารวิชาการ},
+  year = {2569},
+  volume = {10},
+  pages = {1--15},
+}
+"#;
+        let ris = "TY  - JOUR\nID  - jane2024\nAU  - Doe, Jane\nTI  - Thai Typography\nPY  - 2024\nJO  - Journal of Print\nER  - \n";
+
+        let profile = ThesisProfile::default();
+        let mut s = create_thesis_template(&profile).unwrap();
+        assert_eq!(import_bibliography_sources(&mut s.doc, bib), 2);
+        assert_eq!(import_bibliography_sources(&mut s.doc, ris), 1);
+        assert_eq!(s.doc.sources.len(), 3);
+
+        // Thai-first sorting: สมชาย comes before Doe, Jane and Smith, John
+        let sorted = sort_sources_thai_first(&s.doc.sources);
+        assert_eq!(sorted.first().map(|x| x.tag.as_str()), Some("somchai2569"));
+        assert_eq!(format_in_text_citation(&sorted[0], ThesisBibStyle::Apa7, 1, ""), "(สมชาย ใจดี, 2569)");
+        assert_eq!(format_in_text_citation(&sorted[1], ThesisBibStyle::Ieee, 2, ""), "[2]");
+
+        // Rebuild APA 7 bibliography
+        let written = rebuild_thesis_bibliography(&mut s, ThesisBibStyle::Apa7);
+        assert_eq!(written, 3);
+        let text = s.doc.plain_text(StoryRef::Body);
+        assert!(text.contains("สมชาย ใจดี. (2569). การจัดหน้าเล่มวิจัย."));
+
+        // Insert a CITATION field for somchai2569 and a dangling missing2099
+        let mut p = Paragraph::new();
+        let _ = p.insert_object(
+            0,
+            InlineObject::Field {
+                instr: "CITATION somchai2569".into(),
+                result: "(สมชาย ใจดี, 2569)".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
+            &CharProps::default(),
+        );
+        let _ = p.insert_object(
+            p.len(),
+            InlineObject::Field {
+                instr: "CITATION missing2099".into(),
+                result: "(missing)".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
+            &CharProps::default(),
+        );
+        s.doc.body.push(para_block(p));
+
+        let audit = audit_thesis_citations(&s.doc);
+        assert_eq!(audit.cited_but_missing_source, vec!["missing2099"]);
+        assert_eq!(audit.in_sources_but_uncited, vec!["smith2025", "jane2024"]);
     }
 }

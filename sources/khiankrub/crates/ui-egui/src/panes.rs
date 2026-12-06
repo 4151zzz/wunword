@@ -585,6 +585,13 @@ fn thesis_nav(app: &mut WordApp, ui: &mut Ui) {
             let report = wordcraft_engine::thesis::check_thesis_format(&app.session.doc, &wordcraft_engine::thesis::ThesisProfile::default());
             ui.data_mut(|d| d.insert_temp(egui::Id::new("thesis_format_report"), report));
         }
+        if ui.button("สร้างบรรณานุกรม").clicked() {
+            let _ = app.run("thesis.rebuildBibliography", json!({"style": "apa7"}));
+        }
+        if ui.button("ตรวจอ้างอิง").clicked() {
+            let audit = wordcraft_engine::thesis::audit_thesis_citations(&app.session.doc);
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("thesis_citation_audit"), audit));
+        }
     });
     ui.separator();
 
@@ -650,6 +657,17 @@ fn thesis_nav(app: &mut WordApp, ui: &mut Ui) {
             {
                 jump_to = Some(path.clone());
             }
+        }
+    }
+
+    if let Some(audit) = ui.data(|d| d.get_temp::<wordcraft_engine::thesis::CitationAudit>(egui::Id::new("thesis_citation_audit"))) {
+        ui.separator();
+        ui.label(egui::RichText::new(format!("อ้างอิง: {} แหล่ง, {} จุด", audit.total_sources, audit.total_citations)).font(semibold(12.5)));
+        if !audit.cited_but_missing_source.is_empty() {
+            ui.label(egui::RichText::new(format!("✖ อ้างแต่ไม่มีในแหล่งข้อมูล: {}", audit.cited_but_missing_source.join(", "))).size(11.5));
+        }
+        if !audit.in_sources_but_uncited.is_empty() {
+            ui.label(egui::RichText::new(format!("⚠ มีในแหล่งข้อมูลแต่ไม่ได้อ้าง: {}", audit.in_sources_but_uncited.join(", "))).size(11.5));
         }
     }
 

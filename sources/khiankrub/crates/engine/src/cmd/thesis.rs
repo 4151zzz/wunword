@@ -5,8 +5,9 @@ use wordcraft_doc::{Block, Path, StoryRef};
 
 use super::sel_result;
 use crate::thesis::{
-    ThesisMetadata, ThesisProfile, apply_thesis_metadata, apply_thesis_styles, auto_fix_thesis_format, check_thesis_format,
-    create_thesis_template_with_meta, format_thesis_tables, import_thesis_markdown_with_meta, make_equation_paragraph, update_all_thesis_lists,
+    ThesisBibStyle, ThesisMetadata, ThesisProfile, apply_thesis_metadata, apply_thesis_styles, audit_thesis_citations, auto_fix_thesis_format,
+    check_thesis_format, create_thesis_template_with_meta, format_thesis_tables, import_bibliography_sources, import_thesis_markdown_with_meta,
+    make_equation_paragraph, rebuild_thesis_bibliography, update_all_thesis_lists,
 };
 use crate::{CmdError, CommandSpec, p};
 
@@ -97,5 +98,22 @@ pub fn specs() -> Vec<CommandSpec> {
             Ok(json!({ "fixed": fixed, "report": report }))
         })
         .params(r#"{"profile"?: "standard-th|roman-front|compact-1in" | ThesisProfile}"#),
+        CommandSpec::new("thesis.importBib", "Import BibTeX or RIS Sources", "Thesis", |s, v| {
+            let text = p::req_str(v, "text")?;
+            let added = import_bibliography_sources(&mut s.doc, text);
+            Ok(json!({ "added": added, "totalSources": s.doc.sources.len() }))
+        })
+        .params(r#"{"text": string (BibTeX or RIS content)}"#),
+        CommandSpec::new("thesis.rebuildBibliography", "Rebuild Sorted Thesis Bibliography", "Thesis", |s, v| {
+            let style = p::str(v, "style").and_then(ThesisBibStyle::parse).unwrap_or(ThesisBibStyle::Apa7);
+            let count = rebuild_thesis_bibliography(s, style);
+            Ok(json!({ "entries": count, "style": style }))
+        })
+        .params(r#"{"style"?: "apa7|ieee"}"#),
+        CommandSpec::new("thesis.auditCitations", "Audit In-Text Citations vs Sources", "Thesis", |s, _| {
+            let audit = audit_thesis_citations(&s.doc);
+            serde_json::to_value(audit).map_err(|e| CmdError::Failed(e.to_string()))
+        })
+        .pure(),
     ]
 }
